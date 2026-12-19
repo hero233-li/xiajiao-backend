@@ -4,12 +4,15 @@ import cn.xuexizhitu.common.BusinessException;
 import cn.xuexizhitu.common.ErrorCode;
 import cn.xuexizhitu.recipes.RecipeCatalogService;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
+import java.io.InputStream;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
@@ -118,6 +121,7 @@ public class XhsBoardService {
     });
     private final AtomicBoolean refreshing = new AtomicBoolean(false);
     private volatile Instant lastFailureAt;
+    private volatile List<XhsRecipeProvider.XhsBoardItem> seedCandidates;
 
     @PreDestroy
     void shutdown() {
@@ -288,6 +292,26 @@ public class XhsBoardService {
 
     Map<String, XhsRecipeProvider.XhsBoardItem> collectCandidates() {
         Map<String, XhsRecipeProvider.XhsBoardItem> byId = new LinkedHashMap<>();
+        // 榜单候选池跨刷新累积：
+        // 1) 冷启动/长期兜底：打包在资源里的历史搜索缓存（2026-12-19 采集，清洗掉无标题/非菜谱后 775 条笔记，其中 81 条视频），
+        //    不依赖实时搜索，保证每周/每月时间窗有足够多的老笔记（避免各时间窗都是同几条视频）；
+        // 2) 已经写入榜单缓存的历史条目（每天刷新时旧候选不丢，随着时间推移自然形成滚动候选池）；
+        // 3) 本次实时搜索结果（合并、去重、覆盖旧值）。
+        for (XhsRecipeProvider.XhsBoardItem item : loadSeedCandidates()) {
+            if (item != null && item.noteId() != null && XhsMediaStorage.validNoteId(item.noteId())) {
+                byId.putIfAbsent(item.noteId(), item);
+            }
+        }
+        for (XhsRecipeBoardRepository.Row row : boardRepository.findAll()) {
+            for (BoardEntry e : readEntries(row.itemsJson())) {
+                if (e == null || e.noteId() == null || !XhsMediaStorage.validNoteId(e.noteId())) continue;
+                byId.putIfAbsent(e.noteId(), new XhsRecipeProvider.XhsBoardItem(
+                        e.noteId(), "", normalizeType(e.noteType()), e.title(), e.authorName(),
+                        Math.max(0L, e.likesCount()), Math.max(0L, e.collectedCount()),
+                        Math.max(0L, e.commentCount()), Math.max(0L, e.shareCount()),
+                        Math.max(0L, e.publishedAt()), "", e.sourceUrl()));
+            }
+        }
         for (String keyword : BOARD_QUERIES) {
             try {
                 List<XhsRecipeProvider.XhsBoardItem> found = provider.searchBoard(keyword, CANDIDATE_LIMIT);
@@ -309,6 +333,44 @@ public class XhsBoardService {
             }
         }
         return byId;
+    }
+
+    private List<XhsRecipeProvider.XhsBoardItem> loadSeedCandidates() {
+        List<XhsRecipeProvider.XhsBoardItem> cached = seedCandidates;
+        if (cached != null) return cached;
+        synchronized (this) {
+            if (seedCandidates != null) return seedCandidates;
+            List<XhsRecipeProvider.XhsBoardItem> list = new ArrayList<>();
+            try (InputStream in = new ClassPathResource("xhs/xhs-board-seed.json").getInputStream()) {
+                JsonNode arr = objectMapper.readTree(in);
+                if (arr != null && arr.isArray()) {
+                    for (JsonNode n : arr) {
+                        String noteId = n.path("noteId").asText("").trim();
+                        if (!XhsMediaStorage.validNoteId(noteId)) continue;
+                        long publishedAt = n.path("publishedAt").asLong(0L);
+                        if (publishedAt <= 0L) continue;
+                        list.add(new XhsRecipeProvider.XhsBoardItem(
+                                noteId,
+                                n.path("xsecToken").asText(""),
+                                normalizeType(n.path("type").asText("normal")),
+                                n.path("title").asText(""),
+                                n.path("author").asText(""),
+                                n.path("likesCount").asLong(0L),
+                                n.path("collectedCount").asLong(0L),
+                                n.path("commentCount").asLong(0L),
+                                n.path("shareCount").asLong(0L),
+                                publishedAt,
+                                n.path("coverUrl").asText(""),
+                                n.path("sourceUrl").asText("")));
+                    }
+                }
+                log.info("xhs board seed candidates loaded: {}", list.size());
+            } catch (Exception e) {
+                log.warn("xhs board seed candidates unavailable: {}", e.getClass().getSimpleName());
+            }
+            seedCandidates = list;
+            return list;
+        }
     }
 
     static List<XhsRecipeProvider.XhsBoardItem> rank(CategoryDef def, Iterable<XhsRecipeProvider.XhsBoardItem> candidates, long nowMs) {

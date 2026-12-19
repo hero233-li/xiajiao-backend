@@ -27,11 +27,18 @@ public class RecipeCatalogController {
     public ApiResponse<RecipeCatalogService.CatalogPageDto> list(
             @RequestParam(value = "q", required = false) String q,
             @RequestParam(value = "sort", required = false) String sort,
+            @RequestParam(value = "category", required = false) String category,
             @RequestParam(value = "onlyViewed", required = false, defaultValue = "false") boolean onlyViewed,
             @RequestParam(value = "onlyFavorite", required = false, defaultValue = "false") boolean onlyFavorite,
             @RequestParam(value = "offset", required = false, defaultValue = "0") int offset,
             @RequestParam(value = "limit", required = false, defaultValue = "30") int limit) {
-        return ApiResponse.ok(catalog.list(q, sort, onlyViewed, onlyFavorite, offset, limit));
+        return ApiResponse.ok(catalog.list(q, sort, category, onlyViewed, onlyFavorite, offset, limit));
+    }
+
+    @GetMapping("/categories")
+    @Operation(summary = "全菜谱分类及数量（分类筛选）")
+    public ApiResponse<List<RecipeCatalogService.CategoryCountDto>> categories() {
+        return ApiResponse.ok(catalog.categories());
     }
 
     @GetMapping("/names")

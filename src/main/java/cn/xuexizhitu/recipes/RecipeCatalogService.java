@@ -34,6 +34,7 @@ public class RecipeCatalogService {
             List<String> tags,
             boolean favorite,
             boolean viewed,
+            boolean cached,
             String lastViewedAt) {}
 
     public record CatalogPageDto(
@@ -52,10 +53,12 @@ public class RecipeCatalogService {
 
     private static final String SELECT = "SELECT c.id, c.name, c.category, c.heat, c.note_count, c.source, c.tags, "
             + "CASE WHEN f.catalog_id IS NULL THEN 0 ELSE 1 END AS favorite, "
-            + "CASE WHEN v.catalog_id IS NULL THEN 0 ELSE 1 END AS viewed, v.last_viewed_at "
+            + "CASE WHEN v.catalog_id IS NULL THEN 0 ELSE 1 END AS viewed, "
+            + "CASE WHEN EXISTS (SELECT 1 FROM xhs_recipe_note_cache n WHERE n.detail_status = 'FULL' "
+            + "AND n.title LIKE CONCAT('%', c.name, '%')) THEN 1 ELSE 0 END AS cached, v.last_viewed_at "
             + FROM;
 
-    public CatalogPageDto list(String rawQuery, String rawSort, boolean onlyViewed, boolean onlyFavorite,
+    public CatalogPageDto list(String rawQuery, String rawSort, String rawCategory, boolean onlyViewed, boolean onlyFavorite,
                                int rawOffset, int rawLimit) {
         String userId = CurrentUser.idOrThrow();
         int offset = Math.max(0, rawOffset);
@@ -68,6 +71,10 @@ public class RecipeCatalogService {
             String like = "%" + escapeLike(rawQuery.trim()) + "%";
             where.append(" AND c.name LIKE ? ESCAPE '!'");
             params.add(like);
+        }
+        if (rawCategory != null && !rawCategory.isBlank()) {
+            where.append(" AND c.category = ?");
+            params.add(rawCategory.trim());
         }
         if (onlyViewed) {
             where.append(" AND v.catalog_id IS NOT NULL");
@@ -106,7 +113,17 @@ public class RecipeCatalogService {
     }
 
     public CatalogPageDto favorites(int rawOffset, int rawLimit) {
-        return list(null, "favorite", false, true, rawOffset, rawLimit);
+        return list(null, "favorite", null, false, true, rawOffset, rawLimit);
+    }
+
+    public record CategoryCountDto(String category, int count) {}
+
+    /** 全菜谱分类筛选项与各自数量（固定分类来自目录种子，不随用户变化）。 */
+    public List<CategoryCountDto> categories() {
+        CurrentUser.idOrThrow();
+        return jdbc.query(
+                "SELECT category, COUNT(*) AS cnt FROM recipe_catalog GROUP BY category ORDER BY cnt DESC, category ASC",
+                (rs, rowNum) -> new CategoryCountDto(rs.getString("category"), rs.getInt("cnt")));
     }
 
     public CatalogItemDto getItem(String userId, String id) {
@@ -240,6 +257,7 @@ public class RecipeCatalogService {
                 splitTags(rs.getString("tags")),
                 rs.getBoolean("favorite"),
                 rs.getBoolean("viewed"),
+                rs.getBoolean("cached"),
                 last == null ? null : last.toLocalDateTime().toString());
     }
 

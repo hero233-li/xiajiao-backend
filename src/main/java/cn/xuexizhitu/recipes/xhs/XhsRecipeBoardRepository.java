@@ -30,6 +30,16 @@ class XhsRecipeBoardRepository {
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
+    List<Row> findAll() {
+        return jdbc.query(
+                "SELECT category, period_key, items_json, refreshed_at FROM xhs_recipe_board_cache",
+                (rs, i) -> new Row(
+                        rs.getString("category"),
+                        rs.getString("period_key"),
+                        rs.getString("items_json"),
+                        rs.getObject("refreshed_at", LocalDateTime.class)));
+    }
+
     void upsert(String category, String periodKey, String itemsJson) {
         jdbc.update(
                 "INSERT INTO xhs_recipe_board_cache (category, period_key, items_json, refreshed_at, updated_at) "

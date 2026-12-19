@@ -33,7 +33,7 @@ class RecipeCatalogServiceTest {
     void listClampsLimitAndReportsHasMore() {
         login();
         RecipeCatalogService.CatalogItemDto item = new RecipeCatalogService.CatalogItemDto(
-                "c1", "番茄炒蛋", "家常菜", 100, 2, "xhs", List.of("热门"), false, false, null);
+                "c1", "番茄炒蛋", "家常菜", 100, 2, "xhs", List.of("热门"), false, false, false, null);
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenAnswer(inv -> {
             String sql = inv.getArgument(0);
             if (sql.contains("recipe_catalog_view v JOIN")) return 7;
@@ -45,7 +45,7 @@ class RecipeCatalogServiceTest {
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<RecipeCatalogService.CatalogItemDto>>any(),
                 any(Object[].class))).thenReturn(List.of(item));
 
-        RecipeCatalogService.CatalogPageDto page = service.list("", "", false, false, 10, 999);
+        RecipeCatalogService.CatalogPageDto page = service.list("", "", null, false, false, 10, 999);
         assertThat(page.limit()).isEqualTo(60);
         assertThat(page.total()).isEqualTo(120);
         assertThat(page.totalAll()).isEqualTo(909);
@@ -59,7 +59,7 @@ class RecipeCatalogServiceTest {
     void recordViewByNameMatchesLongestContainedDishBeforeCreatingNewItem() {
         login();
         RecipeCatalogService.CatalogItemDto item = new RecipeCatalogService.CatalogItemDto(
-                "c1", "番茄炒蛋", "家常菜", 100, 2, "xhs", List.of("热门"), false, false, null);
+                "c1", "番茄炒蛋", "家常菜", 100, 2, "xhs", List.of("热门"), false, false, false, null);
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<RecipeCatalogService.CatalogItemDto>>any(),
                 any(Object[].class))).thenAnswer(inv -> {
             String sql = inv.getArgument(0);
