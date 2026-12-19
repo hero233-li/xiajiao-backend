@@ -173,7 +173,7 @@ class XhsRecipeServiceTest {
                     assertThat(be.error()).isEqualTo(ErrorCode.XHS_RECIPE_CAPTCHA_BLOCKED);
                     assertThat(be.getMessage()).doesNotContain("captcha");
                 });
-        verify(repo).upsertSearchFailed(queryKey, keyword, "XHS_CAPTCHA_BLOCKED", "小红书触发安全验证，请稍后再试");
+        verify(repo).upsertSearchFailed(queryKey, keyword, "XHS_CAPTCHA_BLOCKED", "小红书安全验证中，请稍后重试");
     }
 
     @Test

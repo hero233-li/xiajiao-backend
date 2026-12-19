@@ -20,7 +20,7 @@ final class XhsRecipeErrors {
     static String friendlyMessage(String code) {
         return switch (code == null ? "" : code) {
             case "XHS_LOGIN_REQUIRED" -> "小红书登录已失效，请稍后重试";
-            case "XHS_CAPTCHA_BLOCKED" -> "小红书触发安全验证，请稍后再试";
+            case "XHS_CAPTCHA_BLOCKED" -> "小红书安全验证中，请稍后重试";
             case "BRIDGE_BUSY" -> "小红书做法查询繁忙，请稍后再试";
             case "BRIDGE_TIMEOUT" -> "小红书做法查询超时，请稍后再试";
             case "XHS_NOT_FOUND" -> "没有找到该菜的小红书做法";
