@@ -2,11 +2,15 @@ package cn.xuexizhitu.recipes.xhs;
 
 import cn.xuexizhitu.common.BusinessException;
 import cn.xuexizhitu.common.ErrorCode;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 抓取桥错误 → 受控业务异常的统一映射。所有对外文案均为固定中文，不直接透出桥内部信息。
  */
 final class XhsRecipeErrors {
+    private static final Pattern RETRY_MINUTES = Pattern.compile("约\\s*(\\d+)\\s*分钟");
+
     private XhsRecipeErrors() {}
 
     static boolean is(XhsBridgeException e, String code) {
@@ -14,6 +18,19 @@ final class XhsRecipeErrors {
     }
 
     static String friendlyMessage(XhsBridgeException e) {
+        if (e != null && "XHS_CAPTCHA_BLOCKED".equals(e.code())) {
+            String raw = e.getMessage();
+            if (raw != null) {
+                Matcher m = RETRY_MINUTES.matcher(raw);
+                if (m.find()) {
+                    String suffix = raw.contains("重新登录") ? "；连续验证失败，请重新登录后再试" : "";
+                    return "小红书安全验证中，约 " + m.group(1) + " 分钟后可重试" + suffix;
+                }
+                if (raw.contains("重新登录")) {
+                    return "小红书安全验证中，已暂停自动抓取，请重新登录后再试";
+                }
+            }
+        }
         return friendlyMessage(e.code());
     }
 
