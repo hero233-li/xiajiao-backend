@@ -2,6 +2,7 @@ package cn.xuexizhitu.recipes.xhs;
 
 import cn.xuexizhitu.common.BusinessException;
 import cn.xuexizhitu.common.ErrorCode;
+import cn.xuexizhitu.recipes.RecipeCatalogService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
@@ -91,7 +92,8 @@ public class XhsBoardService {
     public record BoardCardDto(
             String noteId, String title, String authorName, String noteType, String coverUrl,
             String sourceUrl, boolean detailCached, long likesCount, long collectedCount,
-            long commentCount, long shareCount, long heatScore, long publishedAt) {}
+            long commentCount, long shareCount, long heatScore, long publishedAt,
+            String catalogId, boolean favorite) {}
 
     public record BoardPageDto(
             String category, String label, String periodKey, String rankingNote, boolean estimated,
@@ -105,6 +107,7 @@ public class XhsBoardService {
     private final XhsRecipeRepository noteRepository;
     private final XhsRecipeBoardRepository boardRepository;
     private final XhsMediaStorage mediaStorage;
+    private final RecipeCatalogService catalogService;
     private final ObjectMapper objectMapper;
     private final XhsRecipeProperties properties;
 
@@ -353,11 +356,14 @@ public class XhsBoardService {
     }
 
     private BoardCardDto toDto(BoardEntry e) {
+        RecipeCatalogService.CatalogItemDto catalogItem = catalogService.findExistingByName(e.title());
         return new BoardCardDto(
                 e.noteId(), e.title(), e.authorName(), e.noteType(),
                 xhsRecipeService.signedMediaUrl(e.coverKey()),
                 e.sourceUrl(), e.detailCached(), e.likesCount(), e.collectedCount(),
-                e.commentCount(), e.shareCount(), e.heatScore(), e.publishedAt());
+                e.commentCount(), e.shareCount(), e.heatScore(), e.publishedAt(),
+                catalogItem == null ? null : catalogItem.id(),
+                catalogItem != null && catalogItem.favorite());
     }
 
     private List<BoardEntry> readEntries(String raw) {

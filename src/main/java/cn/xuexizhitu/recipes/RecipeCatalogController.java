@@ -19,6 +19,7 @@ public class RecipeCatalogController {
     private final RecipeCatalogService catalog;
 
     public record FavoriteBody(boolean favorite) {}
+    public record FavoriteNameBody(String name, boolean favorite) {}
     public record NameBody(String name) {}
 
     @GetMapping
@@ -53,6 +54,15 @@ public class RecipeCatalogController {
             @PathVariable String id, @RequestBody(required = false) FavoriteBody body) {
         boolean favorite = body == null || body.favorite();
         return ApiResponse.ok(catalog.setFavorite(id, favorite));
+    }
+
+    @PostMapping("/favorite-by-name")
+    @Operation(summary = "按菜名收藏/取消收藏（榜单卡片使用，标题自动匹配最长目录菜名）")
+    public ApiResponse<RecipeCatalogService.CatalogItemDto> favoriteByName(
+            @RequestBody FavoriteNameBody body) {
+        boolean favorite = body == null || body.favorite();
+        String name = body == null ? null : body.name();
+        return ApiResponse.ok(catalog.setFavoriteByName(name, favorite));
     }
 
     @DeleteMapping("/{id}/favorite")

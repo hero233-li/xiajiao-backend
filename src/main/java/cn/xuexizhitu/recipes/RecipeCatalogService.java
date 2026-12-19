@@ -135,6 +135,33 @@ public class RecipeCatalogService {
         return getItem(userId, id);
     }
 
+    /**
+     * 榜单笔记标题通常带修饰语（如「巨下饭的番茄炒蛋」）。这里只在目录里查找已存在的最长匹配菜名，
+     * 不创建新条目，供 /recipes/xhs/pool 给每个卡片标注收藏状态。
+     */
+    public CatalogItemDto findExistingByName(String rawName) {
+        String userId = CurrentUser.idOrThrow();
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty()) return null;
+        if (name.length() > 120) name = name.substring(0, 120);
+        List<CatalogItemDto> rows = jdbc.query(SELECT + " WHERE c.name = ?", this::map, userId, userId, name);
+        if (!rows.isEmpty()) return rows.get(0);
+        List<CatalogItemDto> contained = jdbc.query(
+                SELECT + " WHERE ? LIKE CONCAT('%', c.name, '%') ORDER BY CHAR_LENGTH(c.name) DESC, c.heat DESC LIMIT 1",
+                this::map, userId, userId, name);
+        return contained.isEmpty() ? null : contained.get(0);
+    }
+
+    /**
+     * 榜单卡片上的「收藏」：按标题匹配目录菜名（没有匹配时按标题建一条 viewed 目录项），
+     * 再写入当前用户的收藏，从而立即出现在「我的菜谱池」。不触发任何小红书抓取。
+     */
+    @Transactional
+    public CatalogItemDto setFavoriteByName(String rawName, boolean favorite) {
+        CatalogItemDto item = resolveByName(rawName, true);
+        return setFavorite(item.id(), favorite);
+    }
+
     public CatalogItemDto deleteFavorite(String id) {
         return setFavorite(id, false);
     }
