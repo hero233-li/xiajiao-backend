@@ -59,4 +59,12 @@ class XhsRecipeImportServiceTest {
         assertThat(draft.ingredients()).contains("鸡蛋");
         assertThat(draft.steps()).contains("把鸡蛋打散");
     }
+
+    @Test
+    void untitledNoteUsesContentExcerptAsRecipeName() {
+        var draft = XhsRecipeImportService.draftFromDetail(detail("(无标题)", "今天的家常晚饭\n食材：鸡蛋2个\n做法：\n1. 炒熟", List.of()));
+
+        assertThat(draft.name()).isEqualTo("今天的家常晚饭");
+        assertThat(draft.ingredients()).contains("鸡蛋");
+    }
 }

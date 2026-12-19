@@ -68,8 +68,8 @@ public class XhsRecipeImportService {
     }
 
     static RecipeDraft draftFromDetail(XhsRecipeService.DetailDto detail) {
-        String title = cleanTitle(detail.title());
         String content = detail.content() == null ? "" : detail.content().replace("\r\n", "\n").replace('\r', '\n');
+        String title = cleanTitle(detail.title(), content);
         String combined = title + "\n" + content;
         String mealType = inferMealType(combined);
         List<String> tags = inferTags(detail.tags(), content);
@@ -84,8 +84,17 @@ public class XhsRecipeImportService {
         return new RecipeDraft(title, mealType, tags, calories, prepMinutes, ingredients, steps, List.copyOf(missing));
     }
 
-    private static String cleanTitle(String raw) {
+    private static String cleanTitle(String raw, String content) {
         String title = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
+        if (title.isEmpty() || title.equals("(无标题)") || title.equals("无标题")) {
+            for (String line : splitLines(content)) {
+                String candidate = line.trim().replaceFirst("^[#＃]+", "").trim();
+                if (!candidate.isEmpty()) {
+                    title = candidate.length() > 30 ? candidate.substring(0, 30).trim() : candidate;
+                    break;
+                }
+            }
+        }
         if (title.isEmpty()) title = "小红书菜谱";
         if (title.length() > 120) title = title.substring(0, 120).trim();
         return title;
