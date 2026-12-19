@@ -47,6 +47,13 @@ public class RecipeController {
         return ApiResponse.ok(recipes.setSlotEaten(body));
     }
 
+    @PostMapping("/today/checkin")
+    @Operation(summary = "把全菜谱/榜单的一道菜加入某天某餐次（冲突时先回 conflict，replace=true 才替换）")
+    public ApiResponse<RecipeService.CheckinResultDto> checkin(
+            @RequestBody RecipeService.CheckinRequest body) {
+        return ApiResponse.ok(recipes.checkin(body));
+    }
+
     @GetMapping("/items")
     @Operation(summary = "列出当前用户的菜谱池")
     public ApiResponse<List<RecipeService.RecipeItemDto>> listItems(

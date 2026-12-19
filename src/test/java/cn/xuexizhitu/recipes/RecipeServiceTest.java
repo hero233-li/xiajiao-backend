@@ -10,7 +10,7 @@ import static org.mockito.Mockito.mock;
 
 class RecipeServiceTest {
 
-    private final RecipeService service = new RecipeService(mock(JdbcTemplate.class));
+    private final RecipeService service = new RecipeService(mock(JdbcTemplate.class), mock(RecipeCatalogService.class));
 
     @Test
     void pickRecipePrefersTagAndAvoidsCurrentDish() {

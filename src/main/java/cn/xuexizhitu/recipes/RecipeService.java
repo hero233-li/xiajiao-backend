@@ -22,6 +22,7 @@ public class RecipeService {
     private static final Set<String> VALID_MEAL_TYPES = Set.of("BREAKFAST", "LUNCH", "DINNER", "SNACK");
 
     private final JdbcTemplate jdbc;
+    private final RecipeCatalogService catalog;
 
     public record RecipeItemDto(
             String id,
@@ -63,6 +64,22 @@ public class RecipeService {
     public record SetSlotRequest(String date, String mealType, String recipeId) {}
 
     public record SetEatenRequest(String date, String mealType, boolean eaten) {}
+
+    public record CheckinRequest(
+            String date,
+            String mealType,
+            String catalogId,
+            String dishName,
+            Boolean replace) {}
+
+    public record CheckinResultDto(
+            boolean conflict,
+            boolean replaced,
+            String date,
+            String mealType,
+            String existingName,
+            String dishName,
+            DailyPlanDto plan) {}
 
     public record CreateRecipeRequest(
             String name,
@@ -253,6 +270,53 @@ public class RecipeService {
         }
         int poolCount = countPool(userId);
         return buildDailyPlan(userId, date, poolCount);
+    }
+
+    /**
+     * 把全菜谱/榜单里的一道菜加入某天某餐次。只写菜名与默认热量/用时（recipe_id 为 NULL），
+     * 不改动用户的 recipe_item 个人菜谱。该餐次已有不同菜且未确认替换时返回 conflict，不覆盖。
+     */
+    @Transactional
+    public CheckinResultDto checkin(CheckinRequest req) {
+        if (req == null) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "请求参数不能为空");
+        }
+        String userId = CurrentUser.idOrThrow();
+        LocalDate date = parseDateOrToday(req.date());
+        String mealType = req.mealType() == null || req.mealType().isBlank()
+                ? "LUNCH" : requireMealType(req.mealType());
+        RecipeCatalogService.CatalogItemDto dish = catalog.resolveForCheckin(req.catalogId(), req.dishName());
+        int poolCount = ensureSeeded(userId);
+        DailyMealSlotDto existing = queryDailySlots(userId, date).stream()
+                .filter(slot -> slot.mealType().equals(mealType))
+                .findFirst().orElse(null);
+        if (existing != null && !existing.recipeName().equals(dish.name())
+                && !Boolean.TRUE.equals(req.replace())) {
+            return new CheckinResultDto(true, false, date.toString(), mealType,
+                    existing.recipeName(), dish.name(), buildDailyPlan(userId, date, poolCount));
+        }
+        String tags = String.join(",", dish.tags());
+        jdbc.update(
+                "INSERT INTO daily_meal_plan "
+                        + "(id, user_id, plan_date, meal_type, recipe_id, recipe_name, tags, calories, prep_minutes, ingredients, steps, eaten) "
+                        + "VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, '', '', false) "
+                        + "ON DUPLICATE KEY UPDATE "
+                        + "recipe_id = NULL, recipe_name = VALUES(recipe_name), tags = VALUES(tags), "
+                        + "calories = VALUES(calories), prep_minutes = VALUES(prep_minutes), "
+                        + "ingredients = '', steps = '', eaten = false, updated_at = UTC_TIMESTAMP(6)",
+                UUID.randomUUID().toString(),
+                userId,
+                date,
+                mealType,
+                dish.name(),
+                tags,
+                dish.category().equals("减脂餐") ? 320 : 450,
+                dish.category().equals("汤羹") ? 25 : 20);
+        catalog.recordView(userId, dish.id());
+        boolean replaced = existing != null && !existing.recipeName().equals(dish.name());
+        return new CheckinResultDto(false, replaced, date.toString(), mealType,
+                existing == null ? null : existing.recipeName(), dish.name(),
+                buildDailyPlan(userId, date, poolCount));
     }
 
     @Transactional
