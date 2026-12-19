@@ -110,6 +110,9 @@ public class XhsRecipeRepository {
     /** 评论的独立缓存元数据（是否还有更多、平台总数、最近抓取时间）。 */
     public record CommentMeta(int total, boolean hasMore, LocalDateTime fetchedAt) {}
 
+    /** 供启动回填历史标题使用的精简笔记行。 */
+    public record NoteTitleRow(String noteId, String title, String content) {}
+
     // ---------------------------------------------------------------- search cache
 
     public Optional<SearchRow> findSearch(String queryKey) {
@@ -148,6 +151,31 @@ public class XhsRecipeRepository {
 
     public void recordSearchHit(String queryKey) {
         jdbc.update("UPDATE xhs_recipe_search_cache SET hit_count = hit_count + 1 WHERE query_key = ?", queryKey);
+    }
+
+    /**
+     * 把一条已看过的 FULL 笔记加入对应菜名的候选池（放最前，最多 60 条）。
+     * 已有 READY 池只改 note_ids_json，不刷新 last_refresh_at，避免影响回源冷却。
+     */
+    public void prependToSearchReady(String queryKey, String keyword, String noteId) {
+        Optional<SearchRow> existing = findSearch(queryKey);
+        if (existing.isPresent() && existing.get().ready()) {
+            List<String> ids = new ArrayList<>();
+            ids.add(noteId);
+            for (String id : existing.get().noteIds()) {
+                if (!ids.contains(id)) ids.add(id);
+                if (ids.size() >= XhsRecipeService.MAX_SEARCH_RESULTS) break;
+            }
+            if (!ids.equals(existing.get().noteIds())) {
+                jdbc.update(
+                        "UPDATE xhs_recipe_search_cache SET note_ids_json = ?, status = 'READY', "
+                                + "error_code = NULL, error_message = NULL, updated_at = UTC_TIMESTAMP(6) "
+                                + "WHERE query_key = ?",
+                        writeJson(ids), queryKey);
+            }
+            return;
+        }
+        upsertSearchReady(queryKey, keyword, List.of(noteId));
     }
 
     // ---------------------------------------------------------------- note cache
@@ -231,6 +259,65 @@ public class XhsRecipeRepository {
     public void updateNoteComments(String noteId, List<XhsContent.Comment> comments) {
         jdbc.update("UPDATE xhs_recipe_note_cache SET comments_json = ?, updated_at = UTC_TIMESTAMP(6) WHERE note_id = ?",
                 writeJson(comments == null ? List.of() : comments), noteId);
+    }
+
+    /** 从正文提取到真正菜名后，回填历史 FULL 行的标题。 */
+    public int updateNoteTitle(String noteId, String title) {
+        return jdbc.update("UPDATE xhs_recipe_note_cache SET title = ?, updated_at = UTC_TIMESTAMP(6) WHERE note_id = ?",
+                truncate(title == null ? "" : title, 255), noteId);
+    }
+
+    /** 所有 FULL 笔记的标题与正文，供启动时全量重算泛化标题。 */
+    public List<NoteTitleRow> listFullNoteTitles() {
+        return jdbc.query(
+                "SELECT note_id, title, content FROM xhs_recipe_note_cache WHERE detail_status = 'FULL'",
+                (rs, i) -> new NoteTitleRow(rs.getString("note_id"), rs.getString("title"), rs.getString("content")));
+    }
+
+    /** 找出目录中最长的、被给定文本包含的菜名。 */
+    public String findCatalogNameContainedIn(String text) {
+        if (text == null || text.isBlank()) return null;
+        String found = queryCatalogNameContainedIn(text);
+        if (found != null) return found;
+        String simplified = text.replaceAll("[拌配和与的之\\s]", "");
+        if (!simplified.equals(text)) return queryCatalogNameContainedIn(simplified);
+        return null;
+    }
+
+    private String queryCatalogNameContainedIn(String text) {
+        List<String> names = jdbc.query(
+                "SELECT name FROM recipe_catalog WHERE name IS NOT NULL AND name <> '' "
+                        + "AND ? LIKE CONCAT('%', name, '%') ORDER BY CHAR_LENGTH(name) DESC, heat DESC LIMIT 1",
+                (rs, i) -> rs.getString(1), text);
+        return names.isEmpty() ? null : names.get(0);
+    }
+
+    /** 按菜名（或其拆分出的主要食材词）找已缓存的 FULL 笔记。 */
+    public List<String> findFullNoteIdsByTerms(List<String> terms, int limit) {
+        if (terms == null || terms.isEmpty() || limit <= 0) return List.of();
+        List<String> effective = new ArrayList<>();
+        for (String t : terms) {
+            if (t != null && !t.isBlank() && !effective.contains(t)) effective.add(t);
+            if (effective.size() >= 6) break;
+        }
+        if (effective.isEmpty()) return List.of();
+        String where = String.join(" OR ", Collections.nCopies(effective.size(), "title LIKE ?"));
+        List<Object> args = new ArrayList<>();
+        for (String t : effective) args.add("%" + t + "%");
+        args.add(limit);
+        return jdbc.query(
+                "SELECT note_id FROM xhs_recipe_note_cache WHERE detail_status = 'FULL' AND (" + where + ") "
+                        + "ORDER BY likes_count DESC, detail_fetched_at DESC LIMIT ?",
+                (rs, i) -> rs.getString(1), args.toArray());
+    }
+
+    /** READY 候选池（供批量补齐旧 20 条池时读取）。 */
+    public List<SearchRow> listReadySearches() {
+        return jdbc.query(
+                "SELECT query_key, keyword, status, note_ids_json, error_code, error_message, hit_count, "
+                        + "last_refresh_at, fetched_at FROM xhs_recipe_search_cache WHERE status = 'READY' "
+                        + "ORDER BY updated_at ASC",
+                (rs, i) -> mapSearch(rs));
     }
 
     public Optional<CommentMeta> findCommentMeta(String noteId) {

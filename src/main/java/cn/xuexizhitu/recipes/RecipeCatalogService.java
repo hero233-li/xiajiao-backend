@@ -53,7 +53,8 @@ public class RecipeCatalogService {
 
     private static final String SELECT = "SELECT c.id, c.name, c.category, c.heat, c.note_count, c.source, c.tags, "
             + "CASE WHEN f.catalog_id IS NULL THEN 0 ELSE 1 END AS favorite, "
-            + "CASE WHEN v.catalog_id IS NULL THEN 0 ELSE 1 END AS viewed, "
+            + "CASE WHEN v.catalog_id IS NOT NULL AND EXISTS (SELECT 1 FROM xhs_recipe_note_cache n "
+            + "WHERE n.detail_status = 'FULL' AND n.title LIKE CONCAT('%', c.name, '%')) THEN 1 ELSE 0 END AS viewed, "
             + "CASE WHEN EXISTS (SELECT 1 FROM xhs_recipe_note_cache n WHERE n.detail_status = 'FULL' "
             + "AND n.title LIKE CONCAT('%', c.name, '%')) THEN 1 ELSE 0 END AS cached, v.last_viewed_at "
             + FROM;
@@ -77,7 +78,8 @@ public class RecipeCatalogService {
             params.add(rawCategory.trim());
         }
         if (onlyViewed) {
-            where.append(" AND v.catalog_id IS NOT NULL");
+            where.append(" AND v.catalog_id IS NOT NULL AND EXISTS (SELECT 1 FROM xhs_recipe_note_cache n "
+                    + "WHERE n.detail_status = 'FULL' AND n.title LIKE CONCAT('%', c.name, '%'))");
         }
         if (onlyFavorite) {
             where.append(" AND f.catalog_id IS NOT NULL");
@@ -103,7 +105,9 @@ public class RecipeCatalogService {
                 this::map, pageParams.toArray());
         int totalAll = count("SELECT COUNT(*) FROM recipe_catalog");
         int viewedTotal = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM recipe_catalog_view v JOIN recipe_catalog c ON c.id = v.catalog_id WHERE v.user_id = ?",
+                "SELECT COUNT(*) FROM recipe_catalog_view v JOIN recipe_catalog c ON c.id = v.catalog_id "
+                        + "WHERE v.user_id = ? AND EXISTS (SELECT 1 FROM xhs_recipe_note_cache n "
+                        + "WHERE n.detail_status = 'FULL' AND n.title LIKE CONCAT('%', c.name, '%'))",
                 Integer.class, userId);
         int favoriteTotal = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM recipe_catalog_favorite f JOIN recipe_catalog c ON c.id = f.catalog_id WHERE f.user_id = ?",

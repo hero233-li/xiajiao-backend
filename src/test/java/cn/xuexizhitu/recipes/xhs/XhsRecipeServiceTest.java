@@ -621,4 +621,57 @@ class XhsRecipeServiceTest {
         service.warmBridge();
         verify(provider).warm();
     }
+
+    @Test
+    void preferredTitleUsesCatalogDishFromGenericTitleContent() {
+        when(repo.findCatalogNameContainedIn(anyString())).thenAnswer(inv -> {
+            String text = inv.getArgument(0);
+            return text.contains("香煎鸡胸肉") ? "香煎鸡胸肉藜麦饭" : null;
+        });
+
+        String title = service.preferredTitle("(无标题)",
+                "🥣今日低卡餐 香煎鸡胸肉拌藜麦饭\n简单又好吃", true);
+
+        assertThat(title).isEqualTo("香煎鸡胸肉藜麦饭");
+        assertThat(XhsRecipeService.displayTitle("今天吃酸粉🍜", null)).isEqualTo("今天吃酸粉🍜");
+    }
+
+    @Test
+    void searchMergesPreviouslyViewedFullNoteIntoExistingPool() {
+        String keyword = "酸菜鱼 做法";
+        String queryKey = XhsRecipeService.queryKeyOf(keyword);
+        SearchRow before = readyRow(queryKey, keyword, List.of(ID1), utcNow().minusHours(2));
+        SearchRow after = readyRow(queryKey, keyword, List.of(ID2, ID1), utcNow());
+        when(repo.findSearch(queryKey)).thenReturn(Optional.of(before), Optional.of(after));
+        when(repo.findFullNoteIdsByTerms(List.of("酸菜鱼"), 60)).thenReturn(List.of(ID2));
+        NoteRow full = new NoteRow(ID2, "酸菜鱼", "作者", 88, "normal", null,
+                "https://www.xiaohongshu.com/explore/" + ID2, "tok", "FULL", "鱼片腌十分钟再下锅",
+                List.of(), List.of(), null, List.of(), utcNow());
+        Map<String, NoteRow> notes = new LinkedHashMap<>();
+        notes.put(ID2, full);
+        notes.put(ID1, summaryRow(ID1));
+        when(repo.findNotes(List.of(ID2, ID1))).thenReturn(notes);
+        when(repo.findCatalogNameContainedIn("酸菜鱼")).thenReturn("酸菜鱼");
+
+        XhsRecipeService.SearchResultDto result = service.searchCards("酸菜鱼", false, 0, 10);
+
+        assertThat(result.cards()).extracting(XhsRecipeService.SearchCardDto::noteId).containsExactly(ID2, ID1);
+        assertThat(result.cards().get(0).detailCached()).isTrue();
+        verify(repo).upsertSearchReady(queryKey, keyword, List.of(ID2, ID1));
+        verify(provider, never()).search(anyString(), anyInt());
+    }
+
+    @Test
+    void fullDetailHitAttachesNoteToCatalogDishPool() {
+        NoteRow full = new NoteRow(ID1, "番茄炒蛋", "作者", 42, "normal", null,
+                "https://www.xiaohongshu.com/explore/" + ID1, "tok", "FULL", "番茄切块，鸡蛋打散",
+                List.of("家常菜"), List.of(), null, List.of(), utcNow());
+        when(repo.findNote(ID1)).thenReturn(Optional.of(full));
+        when(repo.findCatalogNameContainedIn("番茄炒蛋")).thenReturn("番茄炒蛋");
+        when(media.signUrl(anyString(), anyString())).thenReturn("/m");
+
+        service.getNoteDetail(ID1, "", false);
+
+        verify(repo).prependToSearchReady("k1:番茄炒蛋 做法", "番茄炒蛋 做法", ID1);
+    }
 }

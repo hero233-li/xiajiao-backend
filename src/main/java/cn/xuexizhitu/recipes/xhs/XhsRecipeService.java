@@ -207,10 +207,22 @@ public class XhsRecipeService {
     private SearchResultDto doSearch(String dish, String keyword, String queryKey, boolean forceRefresh,
                                      int offset, int limit) {
         Optional<SearchRow> existing = repository.findSearch(queryKey);
-        boolean hasReady = existing.isPresent() && existing.get().ready() && !existing.get().noteIds().isEmpty();
+        List<String> linkedIds = repository.findFullNoteIdsByTerms(dishSearchTerms(dish), MAX_SEARCH_RESULTS);
+        SearchRow cachedRow = existing.orElse(null);
+        if (!forceRefresh) {
+            List<String> current = cachedRow != null && cachedRow.ready() ? cachedRow.noteIds() : List.of();
+            List<String> merged = mergeIds(linkedIds, current, MAX_SEARCH_RESULTS);
+            if (!merged.isEmpty()
+                    && (cachedRow == null || !cachedRow.ready() || !merged.equals(current))) {
+                repository.upsertSearchReady(queryKey, keyword, merged);
+                existing = repository.findSearch(queryKey);
+                cachedRow = existing.orElse(cachedRow);
+            }
+        }
+        boolean hasReady = cachedRow != null && cachedRow.ready() && !cachedRow.noteIds().isEmpty();
         int pageOffset = offset;
         if (hasReady) {
-            SearchRow row = existing.get();
+            SearchRow row = cachedRow;
             if (!forceRefresh) {
                 if (pageOffset < row.noteIds().size()) {
                     repository.recordSearchHit(queryKey);
@@ -245,7 +257,8 @@ public class XhsRecipeService {
             throw new BusinessException(ErrorCode.XHS_RECIPE_NOT_FOUND, XhsRecipeErrors.friendlyMessage("XHS_NOT_FOUND"));
         }
 
-        List<String> ids = clean.stream().map(XhsSearchItem::noteId).toList();
+        List<String> cleanIds = clean.stream().map(XhsSearchItem::noteId).toList();
+        List<String> ids = mergeIds(linkedIds, cleanIds, MAX_SEARCH_RESULTS);
         Map<String, NoteRow> oldNotes = repository.findNotes(ids);
         for (XhsSearchItem item : clean) {
             NoteRow old = oldNotes.get(item.noteId());
@@ -311,9 +324,11 @@ public class XhsRecipeService {
         for (String id : row.noteIds()) {
             NoteRow note = notes.get(id);
             if (note == null) continue;
+            String title = preferredTitle(note.title(), note.full() ? note.content() : null, note.full());
+            if (isVagueTitle(title)) continue;
             String coverUrl = signedMediaUrl(note.coverMediaKey());
             cards.add(new SearchCardDto(
-                    note.noteId(), displayTitle(note.title(), note.full() ? note.content() : null),
+                    note.noteId(), title,
                     note.authorName(), note.likesCount(), note.noteType(),
                     coverUrl, note.sourceUrl(), note.full()));
         }
@@ -333,6 +348,7 @@ public class XhsRecipeService {
         Optional<NoteRow> existing = repository.findNote(noteId);
         boolean hasFull = existing.isPresent() && existing.get().full();
         if (hasFull && !forceRefresh) {
+            attachFullNoteToDish(noteId, dish, existing.get().title());
             return toDetailDto(existing.get(), dish, true, false);
         }
         if (forceRefresh && existing.isPresent() && existing.get().detailFetchedAt() != null) {
@@ -469,11 +485,12 @@ public class XhsRecipeService {
         }
         List<String> tags = normalizeTags(detail.tags());
         String content = cleanContent(detail.desc());
-        title = displayTitle(title, content);
+        title = preferredTitle(title, content, true);
 
         repository.upsertNoteFull(new NoteFull(
                 noteId, cleanText(title, 255), cleanText(author, 100), Math.max(0, likes), noteType,
                 coverKey, sourceUrl, usedToken, content, tags, mediaRefs, video, List.copyOf(comments)));
+        attachFullNoteToDish(noteId, dish, title);
 
         NoteRow saved = repository.findNote(noteId).orElse(null);
         if (saved == null) {
@@ -498,10 +515,20 @@ public class XhsRecipeService {
         String fallback = dish.isEmpty() ? null : fallbackSearchUrl(keywordOf(dish));
         String content = note.content() == null ? "" : cleanContent(note.content());
         return new DetailDto(
-                note.noteId(), displayTitle(note.title(), content), note.authorName(), note.likesCount(), note.noteType(),
+                note.noteId(), preferredTitle(note.title(), content, note.full()), note.authorName(),
+                note.likesCount(), note.noteType(),
                 content, note.tags() == null ? List.of() : note.tags(),
                 images, note.sourceUrl(), fromCache, stale, iso(note.detailFetchedAt()), fallback,
                 note.video(), note.comments() == null ? List.of() : note.comments());
+    }
+
+    /** 把用户实际打开过的 FULL 笔记挂到对应菜名的候选池，之后直接打开即可看到缓存内容。 */
+    private void attachFullNoteToDish(String noteId, String dish, String title) {
+        String candidate = repository.findCatalogNameContainedIn(title == null ? "" : title);
+        if (isBlank(candidate)) candidate = normalizeDishName(dish);
+        if (isBlank(candidate)) return;
+        String keyword = keywordOf(candidate);
+        repository.prependToSearchReady(queryKeyOf(keyword), keyword, noteId);
     }
 
     // ------------------------------------------------------------------ comments
@@ -671,38 +698,109 @@ public class XhsRecipeService {
         return s;
     }
 
-    /** 列表首屏 20 个候选优先图文/视频各 10 个（各组按热度），其余保持小红书搜索结果顺序。 */
+    /** 列表首屏 20 个候选：已看过的（detailCached）优先保留，其余图文/视频尽量各 10 个（按热度）。 */
     private static List<SearchCardDto> orderDefaultCandidates(List<SearchCardDto> cards) {
         List<SearchCardDto> byHeat = new ArrayList<>(cards);
         byHeat.sort((a, b) -> Long.compare(b.likesCount(), a.likesCount()));
         List<SearchCardDto> ordered = new ArrayList<>(cards.size());
         Set<String> placed = new LinkedHashSet<>();
+        int placedNormal = 0;
+        int placedVideo = 0;
+        for (SearchCardDto card : byHeat) {
+            if (card.detailCached() && placed.add(card.noteId()) && ordered.size() < INITIAL_CANDIDATE_COUNT) {
+                ordered.add(card);
+                if ("normal".equals(card.noteType())) placedNormal++;
+                else placedVideo++;
+            }
+        }
         List<SearchCardDto> normals = byHeat.stream()
                 .filter(c -> "normal".equals(c.noteType())).toList();
         List<SearchCardDto> videos = byHeat.stream()
                 .filter(c -> !"normal".equals(c.noteType())).toList();
-        int perType = Math.min(INITIAL_CANDIDATE_COUNT / 2,
-                Math.min(normals.size(), videos.size()));
-        if (perType > 0) {
-            List<SearchCardDto> first = new ArrayList<>(perType * 2);
-            first.addAll(normals.subList(0, perType));
-            first.addAll(videos.subList(0, perType));
-            first.sort((a, b) -> Long.compare(b.likesCount(), a.likesCount()));
-            for (SearchCardDto card : first) {
-                ordered.add(card);
-                placed.add(card.noteId());
+        int half = INITIAL_CANDIDATE_COUNT / 2;
+        int normalIndex = 0;
+        int videoIndex = 0;
+        while (ordered.size() < INITIAL_CANDIDATE_COUNT
+                && (placedNormal < half || placedVideo < half)) {
+            boolean added = false;
+            while (placedNormal < half && normalIndex < normals.size()) {
+                SearchCardDto card = normals.get(normalIndex++);
+                if (placed.add(card.noteId())) {
+                    ordered.add(card);
+                    placedNormal++;
+                    added = true;
+                    break;
+                }
             }
+            while (placedVideo < half && videoIndex < videos.size()
+                    && ordered.size() < INITIAL_CANDIDATE_COUNT) {
+                SearchCardDto card = videos.get(videoIndex++);
+                if (placed.add(card.noteId())) {
+                    ordered.add(card);
+                    placedVideo++;
+                    added = true;
+                    break;
+                }
+            }
+            if (!added) break;
         }
-        if (ordered.size() < INITIAL_CANDIDATE_COUNT) {
-            for (SearchCardDto card : byHeat) {
-                if (ordered.size() >= INITIAL_CANDIDATE_COUNT) break;
-                if (placed.add(card.noteId())) ordered.add(card);
-            }
+        for (SearchCardDto card : byHeat) {
+            if (ordered.size() >= INITIAL_CANDIDATE_COUNT) break;
+            if (placed.add(card.noteId())) ordered.add(card);
         }
         for (SearchCardDto card : cards) {
             if (placed.add(card.noteId())) ordered.add(card);
         }
         return ordered;
+    }
+
+    /** noteId 去重合并，保留 first 顺序，再把 second 中没出现过的补到后面。 */
+    static List<String> mergeIds(List<String> first, List<String> second, int max) {
+        LinkedHashSet<String> merged = new LinkedHashSet<>();
+        if (first != null) {
+            for (String id : first) {
+                if (!isBlank(id)) merged.add(id);
+                if (merged.size() >= max) break;
+            }
+        }
+        if (second != null && merged.size() < max) {
+            for (String id : second) {
+                if (!isBlank(id)) merged.add(id);
+                if (merged.size() >= max) break;
+            }
+        }
+        return new ArrayList<>(merged);
+    }
+
+    /** 菜名与「主菜+配菜」拆分出的检索词（如 皮蛋瘦肉粥配水煮蛋）。 */
+    static List<String> dishSearchTerms(String dish) {
+        LinkedHashSet<String> terms = new LinkedHashSet<>();
+        String normalized = normalizeDishName(dish);
+        if (normalized.isEmpty()) return List.of();
+        terms.add(normalized);
+        for (String part : normalized.split("(?:配|和|与|、|＋|\\+|\\s+)")) {
+            String p = part.trim();
+            if (p.length() >= 2 && p.length() <= 40) terms.add(p);
+        }
+        return new ArrayList<>(terms);
+    }
+
+    /**
+     * 卡片/详情展示用名称：泛化标题先从正文取菜名；正文里能匹配到菜谱目录的菜名时优先用目录里的规范名。
+     * 这是只读的展示规范化，不回写数据库；真正的历史回填由启动任务显式执行。
+     */
+    String preferredTitle(String rawTitle, String rawContent, boolean full) {
+        String base = displayTitle(rawTitle, rawContent);
+        if (!full) return base;
+        String fromBase = repository.findCatalogNameContainedIn(base);
+        if (fromBase != null) return fromBase;
+        String content = rawContent == null ? "" : cleanContent(rawContent);
+        String fromContent = repository.findCatalogNameContainedIn(content);
+        if (fromContent != null && fromContent.length() >= 3
+                && (isVagueTitle(rawTitle) || !looksLikeDish(base) || base.length() > 12)) {
+            return fromContent;
+        }
+        return base;
     }
 
     /** 去除小红书正文里的 [话题]# 标签与孤立话题标签，保留换行结构。 */
@@ -737,9 +835,12 @@ public class XhsRecipeService {
         String compact = TITLE_NOISE.matcher(title).replaceAll("");
         if (compact.isEmpty() || compact.equals("无标题") || compact.equals("无题")) return true;
         if (compact.contains("无标题")) return true;
-        if (compact.matches("^(20\\d{2}\\d{1,4})?(今天|今日|今晚)(\\1)?.*")) return true;
-        if (compact.matches("^.*(吃什么|吃啥|快去做|巨好吃|真的会瘦|配方是真的|附教程|吃不腻).*$")) return true;
-        return compact.matches("^.*(今天吃|今日吃|吃什么).*$");
+        if (compact.matches("^.*(吃什么|吃啥|吃了什么|吃了啥|吃什么呢|吃啥呢).*$")) return true;
+        if (compact.matches("^.*(快去做|巨好吃|真的会瘦|配方是真的|附教程|吃不腻).*$")) return true;
+        if (compact.matches("^(20\\d{2}\\d{0,4})?(今天|今日|今晚).*(美食|早餐|午餐|晚餐|一天)?(记录|日常|vlog|日记|安排).*$")) {
+            return true;
+        }
+        return false;
     }
 
     private static String deriveDishName(String title, String content) {
