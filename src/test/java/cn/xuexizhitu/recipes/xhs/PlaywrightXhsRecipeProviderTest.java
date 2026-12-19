@@ -53,7 +53,7 @@ class PlaywrightXhsRecipeProviderTest {
 
     private PlaywrightXhsRecipeProvider provider(boolean enabled, String token) {
         XhsRecipeProperties props = new XhsRecipeProperties(enabled,
-                "http://127.0.0.1:" + server.getAddress().getPort(), token, "sec", 7200, 24, 9, 2097152);
+                "http://127.0.0.1:" + server.getAddress().getPort(), token, "sec", 7200, 24, 9, 2097152, 24, 7, 24);
         return new PlaywrightXhsRecipeProvider(props, new ObjectMapper());
     }
 

@@ -53,7 +53,7 @@ class XhsRecipeServiceTest {
 
     @BeforeEach
     void setUp() {
-        props = new XhsRecipeProperties(true, "http://127.0.0.1:1", "tok", "secret", 7200, 24, 9, 2097152);
+        props = new XhsRecipeProperties(true, "http://127.0.0.1:1", "tok", "secret", 7200, 24, 9, 2097152, 24, 7, 24);
         provider = mock(XhsRecipeProvider.class);
         repo = mock(XhsRecipeRepository.class);
         media = mock(XhsMediaStorage.class);

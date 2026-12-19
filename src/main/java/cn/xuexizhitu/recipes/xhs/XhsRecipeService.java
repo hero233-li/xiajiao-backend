@@ -587,27 +587,39 @@ public class XhsRecipeService {
 
     private void enforceCooldown(LocalDateTime lastRefreshAtUtc, String target, String scope) {
         if (lastRefreshAtUtc == null) return;
+        int cooldownHours = "详情".equals(scope) ? detailCooldownHours() : searchCooldownHours();
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
-        LocalDateTime nextAllowed = lastRefreshAtUtc.plusHours(properties.refreshCooldownHours());
+        LocalDateTime nextAllowed = lastRefreshAtUtc.plusHours(cooldownHours);
         if (nextAllowed.isAfter(nowUtc)) {
-            long minutes = Math.max(1, Math.min(Duration.between(nowUtc, nextAllowed).toMinutes(), properties.refreshCooldownHours() * 60L));
+            long minutes = Math.max(1, Math.min(Duration.between(nowUtc, nextAllowed).toMinutes(), cooldownHours * 60L));
             long hours = (minutes + 59) / 60;
             throw new BusinessException(ErrorCode.INVALID_PARAMETER,
-                    "该菜谱 " + properties.refreshCooldownHours() + " 小时内只能刷新一次，请约 " + hours + " 小时后再试");
+                    "该菜谱 " + cooldownHours + " 小时内只能刷新一次，请约 " + hours + " 小时后再试");
         }
     }
 
     private void enforcePoolCooldown(LocalDateTime lastRefreshAtUtc, int total) {
         if (lastRefreshAtUtc == null) return;
+        int cooldownHours = searchCooldownHours();
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
-        LocalDateTime nextAllowed = lastRefreshAtUtc.plusHours(properties.refreshCooldownHours());
+        LocalDateTime nextAllowed = lastRefreshAtUtc.plusHours(cooldownHours);
         if (nextAllowed.isAfter(nowUtc)) {
             long minutes = Math.max(1, Duration.between(nowUtc, nextAllowed).toMinutes());
             long hours = (minutes + 59) / 60;
             throw new BusinessException(ErrorCode.INVALID_PARAMETER,
-                    "已看完缓存中的 " + total + " 个备选，该菜谱 " + properties.refreshCooldownHours()
+                    "已看完缓存中的 " + total + " 个备选，该菜谱 " + cooldownHours
                             + " 小时内只能刷新一次，请约 " + hours + " 小时后再试");
         }
+    }
+
+    /** 搜索/备选池缓存至少 1 天（可配置），不低于既有刷新冷却。 */
+    private int searchCooldownHours() {
+        return Math.max(properties.refreshCooldownHours(), properties.searchCacheHours());
+    }
+
+    /** 详情缓存至少 7 天（可配置）。 */
+    private int detailCooldownHours() {
+        return Math.max(properties.refreshCooldownHours(), properties.detailCacheDays() * 24);
     }
 
     String signedMediaUrl(String mediaKey) {

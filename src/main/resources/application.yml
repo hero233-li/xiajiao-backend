@@ -31,12 +31,15 @@ spring:
       fail-on-unknown-properties: true
   servlet:
     multipart:
-      max-file-size: 8MB
-      max-request-size: 9MB
+      max-file-size: 10MB
+      max-request-size: 11MB
 springdoc:
   swagger-ui:
     persist-authorization: false
 app:
+  dsh:
+    launch-url-file: ${APP_DSH_LAUNCH_URL_FILE:/data/dsh-launch-url}
+    launch-url-file-apk: ${APP_DSH_LAUNCH_URL_FILE_APK:/data/dsh-launch-url-apk}
   files:
     root: ${APP_FILES_ROOT:./data/private}
     cleanup-enabled: ${APP_FILES_CLEANUP_ENABLED:true}
@@ -53,3 +56,22 @@ app:
     username: ${APP_BOOTSTRAP_USERNAME:}
     email: ${APP_BOOTSTRAP_EMAIL:}
     password: ${APP_BOOTSTRAP_PASSWORD:}
+  voice:
+    asr:
+      api-key: ${VOLC_ASR_API_KEY:}
+      resource-id: ${VOLC_ASR_RESOURCE_ID:volc.seedasr.auc}
+      endpoint: ${VOLC_ASR_ENDPOINT:https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash}
+      connect-timeout: ${VOLC_ASR_CONNECT_TIMEOUT:5s}
+      request-timeout: ${VOLC_ASR_REQUEST_TIMEOUT:30s}
+  xhs-recipe:
+    enabled: ${APP_XHS_RECIPE_ENABLED:true}
+    bridge-base-url: ${APP_XHS_RECIPE_BRIDGE_BASE_URL:http://172.18.0.1:18799}
+    bridge-token: ${APP_XHS_RECIPE_BRIDGE_TOKEN:}
+    media-secret: ${APP_XHS_RECIPE_MEDIA_SECRET:}
+    media-ttl-seconds: ${APP_XHS_RECIPE_MEDIA_TTL_SECONDS:7200}
+    refresh-cooldown-hours: ${APP_XHS_RECIPE_REFRESH_COOLDOWN_HOURS:24}
+    max-images-per-note: ${APP_XHS_RECIPE_MAX_IMAGES_PER_NOTE:9}
+    max-image-bytes: ${APP_XHS_RECIPE_MAX_IMAGE_BYTES:2097152}
+    search-cache-hours: ${APP_XHS_RECIPE_SEARCH_CACHE_HOURS:24}
+    detail-cache-days: ${APP_XHS_RECIPE_DETAIL_CACHE_DAYS:7}
+    board-cache-hours: ${APP_XHS_RECIPE_BOARD_CACHE_HOURS:24}

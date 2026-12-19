@@ -18,7 +18,7 @@ class XhsMediaStorageTest {
     private static final String FILE = "img_0.webp";
 
     private final XhsRecipeProperties props = new XhsRecipeProperties(
-            true, "http://127.0.0.1:1", "tok", "unit-test-media-secret", 7200, 24, 9, 2097152);
+            true, "http://127.0.0.1:1", "tok", "unit-test-media-secret", 7200, 24, 9, 2097152, 24, 7, 24);
 
     @Test
     void signedUrlVerifiesAndMatchesEndpointShape(@TempDir Path dir) {
@@ -58,7 +58,7 @@ class XhsMediaStorageTest {
     @Test
     void mediaSecretFallsBackToJwtDerivedKey(@TempDir Path dir) {
         XhsRecipeProperties noSecret = new XhsRecipeProperties(
-                true, "http://127.0.0.1:1", "tok", "", 7200, 24, 9, 2097152);
+                true, "http://127.0.0.1:1", "tok", "", 7200, 24, 9, 2097152, 24, 7, 24);
         JwtProperties jwt = new JwtProperties("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", "x", "y",
                 Duration.ofMinutes(15), Duration.ofDays(7));
         XhsMediaStorage a = new XhsMediaStorage(noSecret, jwt, dir.toString());

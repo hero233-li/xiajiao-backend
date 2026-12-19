@@ -50,7 +50,8 @@ public class XhsBoardService {
     static final int MAX_ROWS = 30;
     static final int CANDIDATE_LIMIT = 20;
     static final int BOARD_QUERY_COUNT = 6;
-    static final Duration FAILURE_BACKOFF = Duration.ofMinutes(5);
+    // 榜单刷新失败（含抓取桥安全验证/低频休息）后至少等待 30 分钟再回源，期间继续返回最近缓存。
+    static final Duration FAILURE_BACKOFF = Duration.ofMinutes(30);
 
     /** 每次刷新最多发 6 次桥搜索，按菜系/场景覆盖，合并后去重排序。 */
     static final List<String> BOARD_QUERIES = List.of(
@@ -105,6 +106,7 @@ public class XhsBoardService {
     private final XhsRecipeBoardRepository boardRepository;
     private final XhsMediaStorage mediaStorage;
     private final ObjectMapper objectMapper;
+    private final XhsRecipeProperties properties;
 
     private final ExecutorService refreshExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "xhs-board-refresh");
@@ -128,6 +130,10 @@ public class XhsBoardService {
         String currentPeriod = periodKey(def, Instant.now());
         Optional<XhsRecipeBoardRepository.Row> rowOpt = boardRepository.find(def.key());
         boolean due = rowOpt.isEmpty() || !currentPeriod.equals(rowOpt.get().periodKey());
+        if (!due && "DAY".equals(def.periodType()) && rowOpt.get().refreshedAt() != null) {
+            LocalDateTime ageCutoff = LocalDateTime.now(ZoneOffset.UTC).minusHours(properties.boardCacheHours());
+            if (rowOpt.get().refreshedAt().isBefore(ageCutoff)) due = true;
+        }
         if (due) ensureRefresh();
 
         List<BoardEntry> entries = rowOpt.map(row -> readEntries(row.itemsJson())).orElseGet(List::of);

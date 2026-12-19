@@ -14,13 +14,19 @@ public record XhsRecipeProperties(
         long mediaTtlSeconds,
         int refreshCooldownHours,
         int maxImagesPerNote,
-        long maxImageBytes) {
+        long maxImageBytes,
+        int searchCacheHours,
+        int detailCacheDays,
+        int boardCacheHours) {
 
     public static final String DEFAULT_BRIDGE_BASE_URL = "http://172.18.0.1:18799";
     public static final long DEFAULT_MEDIA_TTL_SECONDS = 7200;
     public static final int DEFAULT_REFRESH_COOLDOWN_HOURS = 24;
     public static final int DEFAULT_MAX_IMAGES_PER_NOTE = 9;
     public static final long DEFAULT_MAX_IMAGE_BYTES = 2L * 1024 * 1024;
+    public static final int DEFAULT_SEARCH_CACHE_HOURS = 24;
+    public static final int DEFAULT_DETAIL_CACHE_DAYS = 7;
+    public static final int DEFAULT_BOARD_CACHE_HOURS = 24;
 
     public XhsRecipeProperties {
         bridgeBaseUrl = normalizeBaseUrl(bridgeBaseUrl);
@@ -31,6 +37,9 @@ public record XhsRecipeProperties(
         if (maxImagesPerNote <= 0) maxImagesPerNote = DEFAULT_MAX_IMAGES_PER_NOTE;
         if (maxImagesPerNote > DEFAULT_MAX_IMAGES_PER_NOTE) maxImagesPerNote = DEFAULT_MAX_IMAGES_PER_NOTE;
         if (maxImageBytes <= 0) maxImageBytes = DEFAULT_MAX_IMAGE_BYTES;
+        if (searchCacheHours <= 0) searchCacheHours = DEFAULT_SEARCH_CACHE_HOURS;
+        if (detailCacheDays <= 0) detailCacheDays = DEFAULT_DETAIL_CACHE_DAYS;
+        if (boardCacheHours <= 0) boardCacheHours = DEFAULT_BOARD_CACHE_HOURS;
     }
 
     private static String normalizeBaseUrl(String raw) {
