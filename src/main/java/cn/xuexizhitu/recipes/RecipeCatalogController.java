@@ -7,6 +7,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 /** 全菜谱目录与我的收藏/浏览记录（沿用 /api/v1/recipes 的 recipes RBAC 权限规则）。 */
 @RestController
 @RequestMapping("/api/v1/recipes/catalog")
@@ -29,6 +31,12 @@ public class RecipeCatalogController {
             @RequestParam(value = "offset", required = false, defaultValue = "0") int offset,
             @RequestParam(value = "limit", required = false, defaultValue = "30") int limit) {
         return ApiResponse.ok(catalog.list(q, sort, onlyViewed, onlyFavorite, offset, limit));
+    }
+
+    @GetMapping("/names")
+    @Operation(summary = "全菜谱菜名列表（首页词条云一次性拉取，无分页）")
+    public ApiResponse<List<String>> names() {
+        return ApiResponse.ok(catalog.allNames());
     }
 
     @GetMapping("/favorites")

@@ -73,4 +73,12 @@ class RecipeCatalogServiceTest {
         verify(jdbc, never()).update(contains("INSERT INTO recipe_catalog "), any(Object[].class));
         verify(jdbc, atLeastOnce()).update(contains("INSERT INTO recipe_catalog_view"), any(Object[].class));
     }
+
+    @Test
+    void allNamesReturnsCatalogNamesForLandingWordCloud() {
+        login();
+        when(jdbc.queryForList(anyString(), eq(String.class))).thenReturn(List.of("番茄炒蛋", "红烧肉"));
+        assertThat(service.allNames()).containsExactly("番茄炒蛋", "红烧肉");
+        verify(jdbc).queryForList("SELECT name FROM recipe_catalog ORDER BY heat DESC, name ASC", String.class);
+    }
 }

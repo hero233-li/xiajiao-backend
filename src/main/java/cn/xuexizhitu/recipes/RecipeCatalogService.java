@@ -117,6 +117,13 @@ public class RecipeCatalogService {
         return rows.get(0);
     }
 
+    /** 首页词条云用：一次返回全目录菜名（仅名称，避免拉整页详情）。按热度优先排序。 */
+    public List<String> allNames() {
+        CurrentUser.idOrThrow();
+        return jdbc.queryForList(
+                "SELECT name FROM recipe_catalog ORDER BY heat DESC, name ASC", String.class);
+    }
+
     public CatalogItemDto setFavorite(String id, boolean favorite) {
         String userId = CurrentUser.idOrThrow();
         getItem(userId, id);
