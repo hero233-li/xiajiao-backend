@@ -22,7 +22,7 @@ public class AdminXhsRecipeController {
     private final XhsRecipeService recipes;
 
     @GetMapping("/status")
-    @Operation(summary = "抓取桥登录态、浏览器驻留与当日查询额度")
+    @Operation(summary = "抓取桥登录态、浏览器驻留与当日查询次数（仅统计，不设上限）")
     public ApiResponse<BridgeStatus> status() {
         CurrentUser.requireAdmin();
         return ApiResponse.ok(recipes.bridgeStatus());

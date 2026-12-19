@@ -58,7 +58,7 @@ public class XhsRecipeController {
     }
 
     @PostMapping("/warm")
-    @Operation(summary = "轻量预热小红书抓取桥的 Chrome（不占用抓取额度，失败静默）")
+    @Operation(summary = "轻量预热小红书抓取桥的 Chrome（不消耗抓取次数，失败静默）")
     public ApiResponse<java.util.Map<String, Object>> warm() {
         recipes.warmBridge();
         return ApiResponse.ok(java.util.Map.of("warmed", true));

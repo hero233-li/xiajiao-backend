@@ -71,7 +71,7 @@ public interface XhsRecipeProvider {
     /** 只抓评论：knownIds 是后端已缓存的评论 id，桥会尽量滚到新评论；rounds 为最多滚动轮数（1~4）。 */
     XhsCommentsResult fetchComments(String noteId, String xsecToken, List<String> knownIds, int rounds);
 
-    /** 轻量预热 Chrome（不占用抓取额度），失败不影响主流程。 */
+    /** 轻量预热 Chrome（不消耗抓取次数），失败不影响主流程。 */
     void warm();
 
     BridgeStatus status();

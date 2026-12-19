@@ -22,7 +22,6 @@ final class XhsRecipeErrors {
             case "XHS_LOGIN_REQUIRED" -> "小红书登录已失效，请稍后重试";
             case "XHS_CAPTCHA_BLOCKED" -> "小红书触发安全验证，请稍后再试";
             case "BRIDGE_BUSY" -> "小红书做法查询繁忙，请稍后再试";
-            case "DAILY_QUOTA_EXCEEDED" -> "今日小红书做法查询额度已用完，请明天再试";
             case "BRIDGE_TIMEOUT" -> "小红书做法查询超时，请稍后再试";
             case "XHS_NOT_FOUND" -> "没有找到该菜的小红书做法";
             case "XHS_TOKEN_EXPIRED" -> "小红书笔记链接已失效，请重新搜索";
@@ -35,7 +34,6 @@ final class XhsRecipeErrors {
             case "XHS_LOGIN_REQUIRED" -> ErrorCode.XHS_RECIPE_LOGIN_REQUIRED;
             case "XHS_CAPTCHA_BLOCKED" -> ErrorCode.XHS_RECIPE_CAPTCHA_BLOCKED;
             case "BRIDGE_BUSY" -> ErrorCode.XHS_RECIPE_BUSY;
-            case "DAILY_QUOTA_EXCEEDED" -> ErrorCode.XHS_RECIPE_QUOTA_EXCEEDED;
             case "BRIDGE_TIMEOUT" -> ErrorCode.XHS_RECIPE_TIMEOUT;
             case "XHS_NOT_FOUND" -> ErrorCode.XHS_RECIPE_NOT_FOUND;
             case "XHS_TOKEN_EXPIRED" -> ErrorCode.XHS_RECIPE_TOKEN_EXPIRED;

@@ -188,12 +188,12 @@ class PlaywrightXhsRecipeProviderTest {
     void statusAndLoginQrPaged() {
         status = 200;
         response = """
-                {"ok":true,"data":{"loggedIn":true,"nickname":"小号","browserOpen":false,"rssMb":0,"dailyUsed":4,"dailyLimit":100}}""";
+                {"ok":true,"data":{"loggedIn":true,"nickname":"小号","browserOpen":false,"rssMb":0,"dailyUsed":4,"dailyLimit":0,"dailyUnlimited":true}}""";
         BridgeStatus s = provider(true, "tok").status();
         assertThat(lastPath.get()).isEqualTo("GET /status");
         assertThat(s.loggedIn()).isTrue();
         assertThat(s.dailyUsed()).isEqualTo(4);
-        assertThat(s.dailyLimit()).isEqualTo(100);
+        assertThat(s.dailyLimit()).isZero();
 
         response = "{\"ok\":true,\"data\":{\"alreadyLoggedIn\":false,\"qrPngBase64\":\"iVBORw0KGgo=\",\"expiresHintSec\":120}}";
         BridgeLoginQr qr = provider(true, "tok").loginQr();

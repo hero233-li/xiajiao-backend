@@ -52,7 +52,7 @@ public class XhsBoardService {
     static final int BOARD_QUERY_COUNT = 6;
     static final Duration FAILURE_BACKOFF = Duration.ofMinutes(5);
 
-    /** 每次刷新最多发 6 次桥搜索（每日额度 100 的 6% 左右），按菜系/场景覆盖，合并后去重排序。 */
+    /** 每次刷新最多发 6 次桥搜索，按菜系/场景覆盖，合并后去重排序。 */
     static final List<String> BOARD_QUERIES = List.of(
             "家常菜做法",
             "快手菜做法",
@@ -206,7 +206,7 @@ public class XhsBoardService {
         long nowMs = now.toEpochMilli();
         Map<String, XhsRecipeProvider.XhsBoardItem> candidates = collectCandidates();
         if (candidates.isEmpty()) {
-            log.warn("xhs board refresh: no search candidates (quota/login/captcha/empty)");
+            log.warn("xhs board refresh: no search candidates (login/captcha/empty)");
             return 0;
         }
 
@@ -291,9 +291,8 @@ public class XhsBoardService {
                 }
             } catch (XhsBridgeException e) {
                 log.warn("xhs board search failed keyword={} code={}", keyword, e.code());
-                if ("DAILY_QUOTA_EXCEEDED".equals(e.code()) || "XHS_LOGIN_REQUIRED".equals(e.code())
-                        || "XHS_CAPTCHA_BLOCKED".equals(e.code())) {
-                    // 额度用尽/登录失效/风控时不再继续消耗，保留既有缓存回退。
+                if ("XHS_LOGIN_REQUIRED".equals(e.code()) || "XHS_CAPTCHA_BLOCKED".equals(e.code())) {
+                    // 登录失效/风控时暂停本轮抓取，保留既有缓存回退。
                     break;
                 }
             } catch (RuntimeException e) {
