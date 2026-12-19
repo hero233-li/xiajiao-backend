@@ -127,7 +127,7 @@ class XhsRecipeServiceTest {
         String queryKey = XhsRecipeService.queryKeyOf(keyword);
         SearchRow saved = readyRow(queryKey, keyword, List.of(ID1, ID2, ID3), utcNow());
         when(repo.findSearch(queryKey)).thenReturn(Optional.empty(), Optional.of(saved));
-        when(provider.search(keyword, 20)).thenReturn(List.of(
+        when(provider.search(keyword, 60)).thenReturn(List.of(
                 new XhsSearchItem(ID1, "t1", "normal", "  番茄炒蛋\n超详细  ", " 一口小福气 ", 41002, COVER_URL, "https://www.xiaohongshu.com/explore/" + ID1 + "?xsec_token=t1&xsec_source=pc_search"),
                 new XhsSearchItem(ID1, "t1dup", "normal", "重复", "重复", 1, COVER_URL, null),
                 new XhsSearchItem(ID2, "t2", "video", "视频版", "作者二", 3670, "", null),
@@ -164,7 +164,7 @@ class XhsRecipeServiceTest {
         String keyword = "暗黑料理 做法";
         String queryKey = XhsRecipeService.queryKeyOf(keyword);
         when(repo.findSearch(queryKey)).thenReturn(Optional.empty());
-        when(provider.search(keyword, 20)).thenThrow(new XhsBridgeException("XHS_CAPTCHA_BLOCKED", 503, "captcha"));
+        when(provider.search(keyword, 60)).thenThrow(new XhsBridgeException("XHS_CAPTCHA_BLOCKED", 503, "captcha"));
 
         assertThatThrownBy(() -> service.searchCards("暗黑料理", false))
                 .isInstanceOf(BusinessException.class)
@@ -195,7 +195,7 @@ class XhsRecipeServiceTest {
         String queryKey = XhsRecipeService.queryKeyOf(keyword);
         SearchRow old = readyRow(queryKey, keyword, List.of(ID1), utcNow().minusHours(30));
         when(repo.findSearch(queryKey)).thenReturn(Optional.of(old));
-        when(provider.search(keyword, 20)).thenThrow(new XhsBridgeException("XHS_LOGIN_REQUIRED", 503, "login"));
+        when(provider.search(keyword, 60)).thenThrow(new XhsBridgeException("XHS_LOGIN_REQUIRED", 503, "login"));
         when(repo.findNotes(List.of(ID1))).thenReturn(Map.of(ID1, summaryRow(ID1)));
         when(media.signUrl(anyString(), anyString())).thenReturn("/signed/x.webp");
 
@@ -214,7 +214,7 @@ class XhsRecipeServiceTest {
         SearchRow old = readyRow(queryKey, keyword, List.of(ID1), utcNow().minusHours(30));
         when(repo.findSearch(queryKey)).thenReturn(Optional.of(old), Optional.of(old));
         when(repo.findNotes(anyList())).thenReturn(Map.of(ID1, summaryRow(ID1)));
-        when(provider.search(keyword, 20)).thenReturn(List.of(
+        when(provider.search(keyword, 60)).thenReturn(List.of(
                 new XhsSearchItem(ID1, "t1", "normal", "新标题", "作者", 99, "", "https://www.xiaohongshu.com/explore/" + ID1)));
         when(media.signUrl(anyString(), anyString())).thenReturn("/signed/x.webp");
 
@@ -222,7 +222,7 @@ class XhsRecipeServiceTest {
 
         assertThat(result.fromCache()).isFalse();
         assertThat(result.stale()).isFalse();
-        verify(provider).search(keyword, 20);
+        verify(provider).search(keyword, 60);
         verify(repo).upsertSearchReady(queryKey, keyword, List.of(ID1));
     }
 
@@ -254,26 +254,61 @@ class XhsRecipeServiceTest {
     }
 
     @Test
-    void exhaustedPoolWithinCooldownGivesFriendlyPrompt() {
+    void firstTwentyCandidatesKeepsNormalAndVideoBalanced() {
+        String keyword = "番茄炒蛋 做法";
+        String queryKey = XhsRecipeService.queryKeyOf(keyword);
+        List<String> ids = new ArrayList<>();
+        Map<String, NoteRow> notes = new LinkedHashMap<>();
+        for (int i = 0; i < 60; i++) {
+            String id = String.format("6a0c1b78000000000703%04x", i);
+            ids.add(id);
+            notes.put(id, new NoteRow(id, "标题-" + i, "作者", 5000L - i,
+                    i % 2 == 0 ? "normal" : "video", null,
+                    "https://www.xiaohongshu.com/explore/" + id, "tok", "SUMMARY_ONLY",
+                    null, List.of(), List.of(), null, List.of(), null));
+        }
+        SearchRow row = readyRow(queryKey, keyword, ids, utcNow().minusHours(2));
+        when(repo.findSearch(queryKey)).thenReturn(Optional.of(row));
+        when(repo.findNotes(ids)).thenReturn(notes);
+        when(media.signUrl(anyString(), anyString())).thenReturn("/signed");
+
+        XhsRecipeService.SearchResultDto first = service.searchCards("番茄炒蛋", false, 0, 10);
+        XhsRecipeService.SearchResultDto second = service.searchCards("番茄炒蛋", false, 10, 10);
+
+        assertThat(first.cards()).hasSize(10);
+        assertThat(first.cards().stream().filter(c -> "normal".equals(c.noteType())).count()).isEqualTo(5);
+        assertThat(first.cards().stream().filter(c -> !"normal".equals(c.noteType())).count()).isEqualTo(5);
+        assertThat(second.cards()).hasSize(10);
+        assertThat(second.cards().stream().filter(c -> "normal".equals(c.noteType())).count()).isEqualTo(5);
+        assertThat(second.cards().stream().filter(c -> !"normal".equals(c.noteType())).count()).isEqualTo(5);
+        assertThat(first.total()).isEqualTo(60);
+    }
+
+    @Test
+    void exhaustedPoolFetchesFreshBatchEvenWithinOldCooldown() {
         String keyword = "番茄炒蛋 做法";
         String queryKey = XhsRecipeService.queryKeyOf(keyword);
         SearchRow row = readyRow(queryKey, keyword, List.of(ID1, ID2), utcNow().minusHours(1));
-        when(repo.findSearch(queryKey)).thenReturn(Optional.of(row));
+        SearchRow saved = readyRow(queryKey, keyword, List.of(ID2, ID3), utcNow());
+        when(repo.findSearch(queryKey)).thenReturn(Optional.of(row), Optional.of(saved));
+        when(provider.search(keyword, 60)).thenReturn(List.of(
+                new XhsSearchItem(ID2, "t2", "normal", "第二道", "作者二", 20, null, null),
+                new XhsSearchItem(ID3, "t3", "video", "第三道", "作者三", 30, null, null)));
         Map<String, NoteRow> notes = new LinkedHashMap<>();
         notes.put(ID1, summaryRow(ID1));
         notes.put(ID2, summaryRow(ID2));
-        when(repo.findNotes(List.of(ID1, ID2))).thenReturn(notes);
+        notes.put(ID3, summaryRow(ID3));
+        when(repo.findNotes(anyList())).thenReturn(notes);
         when(media.signUrl(anyString(), anyString())).thenReturn("/signed");
 
         XhsRecipeService.SearchResultDto page = service.searchCards("番茄炒蛋", false, 0, 10);
         assertThat(page.cards()).hasSize(2);
-        assertThat(page.hasMore()).isFalse();
 
-        assertThatThrownBy(() -> service.searchCards("番茄炒蛋", false, 10, 10))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("已看完缓存中的 2 个备选")
-                .hasMessageContaining("24 小时");
-        verify(provider, never()).search(anyString(), anyInt());
+        XhsRecipeService.SearchResultDto next = service.searchCards("番茄炒蛋", false, 10, 10);
+        assertThat(next.fromCache()).isFalse();
+        assertThat(next.cards()).extracting(XhsRecipeService.SearchCardDto::noteId).containsExactly(ID2, ID3);
+        verify(provider).search(keyword, 60);
+        verify(repo).upsertSearchReady(queryKey, keyword, List.of(ID2, ID3));
     }
 
     @Test
@@ -283,7 +318,7 @@ class XhsRecipeServiceTest {
         SearchRow old = readyRow(queryKey, keyword, List.of(ID1), utcNow().minusHours(30));
         SearchRow saved = readyRow(queryKey, keyword, List.of(ID2, ID3), utcNow());
         when(repo.findSearch(queryKey)).thenReturn(Optional.of(old), Optional.of(saved));
-        when(provider.search(keyword, 20)).thenReturn(List.of(
+        when(provider.search(keyword, 60)).thenReturn(List.of(
                 new XhsSearchItem(ID2, "t2", "normal", "第二道", "作者二", 20, null, null),
                 new XhsSearchItem(ID3, "t3", "video", "第三道", "作者三", 30, null, null)));
         Map<String, NoteRow> notes = new LinkedHashMap<>();
@@ -303,25 +338,25 @@ class XhsRecipeServiceTest {
     }
 
     @Test
-    void searchDedupesAndCapsCandidatesAtTwenty() {
+    void searchDedupesAndCachesUpToSixtyCandidates() {
         String keyword = "番茄炒蛋 做法";
         String queryKey = XhsRecipeService.queryKeyOf(keyword);
         SearchRow saved = readyRow(queryKey, keyword, List.of(ID1), utcNow());
         when(repo.findSearch(queryKey)).thenReturn(Optional.empty(), Optional.of(saved));
         List<XhsSearchItem> items = new ArrayList<>();
-        for (int i = 0; i < 25; i++) {
+        for (int i = 0; i < 65; i++) {
             String id = String.format("6a0c1b78000000000702%04x", i);
             items.add(new XhsSearchItem(id, "t", "normal", "菜" + i, "作者", i, null, null));
         }
         items.add(new XhsSearchItem(items.get(0).noteId(), "t", "normal", "重复", "作者", 0, null, null));
-        when(provider.search(keyword, 20)).thenReturn(items);
+        when(provider.search(keyword, 60)).thenReturn(items);
         when(repo.findNotes(anyList())).thenReturn(Map.of());
         when(repo.findNotes(List.of(ID1))).thenReturn(Map.of(ID1, summaryRow(ID1)));
         when(media.signUrl(anyString(), anyString())).thenReturn("/signed");
 
         service.searchCards("番茄炒蛋", false);
 
-        verify(repo).upsertSearchReady(eq(queryKey), eq(keyword), argThat(list -> list.size() == 20));
+        verify(repo).upsertSearchReady(eq(queryKey), eq(keyword), argThat(list -> list.size() == 60));
     }
 
     // ------------------------------------------------------------ detail
@@ -448,7 +483,7 @@ class XhsRecipeServiceTest {
                 null, List.of(), utcNow());
         when(repo.findNote(ID1)).thenReturn(Optional.of(base), Optional.of(saved));
         when(provider.fetchDetail(ID1, "old-token")).thenThrow(new XhsBridgeException("XHS_TOKEN_EXPIRED", 502, "expired"));
-        when(provider.search("番茄炒蛋 做法", 20)).thenReturn(List.of(
+        when(provider.search("番茄炒蛋 做法", 60)).thenReturn(List.of(
                 new XhsSearchItem(ID2, "other", "normal", "其它", "x", 1, null, null),
                 new XhsSearchItem(ID1, "new-token", "normal", "番茄炒蛋", "作者", 41002, COVER_URL, null)));
         XhsNoteDetail detail = new XhsNoteDetail(ID1, "番茄炒蛋（超详细）", "作者", 42000, "1. 番茄切块\n2. 炒蛋",

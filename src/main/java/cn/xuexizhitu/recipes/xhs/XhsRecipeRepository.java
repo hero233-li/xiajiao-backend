@@ -187,7 +187,7 @@ public class XhsRecipeRepository {
                         + "(note_id, title, author_name, likes_count, note_type, cover_media_key, source_url, xsec_token, "
                         + "detail_status, created_at, updated_at) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'SUMMARY_ONLY', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)) "
-                        + "ON DUPLICATE KEY UPDATE title = VALUES(title), author_name = VALUES(author_name), "
+                        + "ON DUPLICATE KEY UPDATE title = IF(detail_status = 'FULL', title, VALUES(title)), author_name = VALUES(author_name), "
                         + "likes_count = VALUES(likes_count), note_type = VALUES(note_type), "
                         + "cover_media_key = IF(VALUES(cover_media_key) IS NULL OR VALUES(cover_media_key) = '', cover_media_key, VALUES(cover_media_key)), "
                         + "source_url = VALUES(source_url), "

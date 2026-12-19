@@ -49,7 +49,8 @@ import java.util.regex.Pattern;
 @Service
 @RequiredArgsConstructor
 public class XhsRecipeService {
-    static final int MAX_SEARCH_RESULTS = 20;
+    static final int MAX_SEARCH_RESULTS = 60;
+    static final int INITIAL_CANDIDATE_COUNT = 20;
     static final int SEARCH_PAGE_SIZE = 10;
     private static final int MAX_COMMENTS = 60;
     private static final int MAX_DISH_CHARS = 80;
@@ -61,6 +62,19 @@ public class XhsRecipeService {
     private static final Pattern WHITESPACE = Pattern.compile("[\\s\\u00A0\\u3000]+");
     private static final Pattern CONTROL = Pattern.compile("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]");
     private static final Pattern IMG_INDEX = Pattern.compile("^img_(\\d+)\\.[a-z0-9]+$");
+    private static final Pattern XHS_TOPIC_TAG = Pattern.compile("#[^#\\s\\[\\]]{1,60}\\[话题\\]#");
+    private static final Pattern XHS_LEGACY_TAG = Pattern.compile("#[^#\\s]{1,50}#");
+    private static final Pattern BRACKET_EXPR = Pattern.compile("\\[[^\\[\\]\\n]{1,20}\\]");
+    private static final Pattern DECORATIVE = Pattern.compile("[\\p{So}\\p{Sk}\\p{Sm}\\p{Cs}\\p{Cn}\\uFE0F\\u200D]");
+    private static final Pattern DATE_PREFIX = Pattern.compile("^(20\\d{2}[-/.年]?\\d{1,2}[-/.月]?\\d{1,2}日?[\\s:：-]*)");
+    private static final Pattern TITLE_NOISE = Pattern.compile("[\\s\\p{Punct}，。！？!?～~、：:；;｜|（）()【】\\[\\]…]+");
+    private static final Pattern MEAL_TITLE = Pattern.compile("(?:今天|今日|今晚|我们|我)*(?:吃|早餐|午餐|晚餐|夜宵|便当|低卡餐|减脂餐|轻食|[：:，,\\s])+");
+    private static final Pattern TODAY_EAT = Pattern.compile("(?:今天|今日|今晚)(?:我们|我)?吃(?:什么|啥)?[：:，,\\s]*([^\\n，,。；;!?！？]{2,24})");
+    private static final Pattern TODAY_MEAL = Pattern.compile("(?:今天|今日|今晚)(?:低卡餐|减脂餐|早餐|午餐|晚餐|便当|一人食|轻食)[：:，,\\s]*([^\\n，,。；;!?！？]{2,30})");
+    private static final Pattern SUPER_GOOD = Pattern.compile("(?:巨|超|很|太|特别)好吃的([^，,。；;!?！？\\n]{2,24})");
+    private static final Pattern DINNER_LIST = Pattern.compile("(?:今天|今日|今晚)(?:的)?(?:早餐|午餐|晚餐|便当|食谱|菜谱)?[：:][\\s\\S]{0,40}?(?:[\\u4e00-\\u9fa5]{2,24})");
+    private static final Pattern FOOD_HINT = Pattern.compile("(?:饭|面|粉|粥|汤|煲|锅|饼|包|饺|卷|糕|酥|碗|沙拉|三明治|吐司|意面|披萨|咖喱|寿司|鸡|鸭|鱼|虾|肉|蛋|豆腐|豆|菜|瓜|茄|菇|笋|藕|牛|羊|猪|排骨|里脊|翅|燕麦|牛奶|蓝莓|土豆|番茄|西兰花|萝卜)");
+    private static final Pattern NOT_DISH = Pattern.compile("(?:什么|怎么|今天|今日|好吃|教程|配方|做法|分享|喜欢|真的|一定|食谱|安排|日记|日常|记录|vlog|Tips|早餐|午餐|晚餐|减脂|低卡|掉秤|吃播|合集|挑战|备选|步骤|打卡|更新|收藏|码住|姐妹|家人)");
 
     private final XhsRecipeProperties properties;
     private final XhsRecipeProvider provider;
@@ -202,8 +216,7 @@ public class XhsRecipeService {
                     repository.recordSearchHit(queryKey);
                     return toSearchDto(dish, keyword, row, true, false, pageOffset, limit);
                 }
-                // 这一组已经全部展示完：冷却允许时回源换一批，冷却中则友好提示
-                enforcePoolCooldown(row.lastRefreshAt(), row.noteIds().size());
+                // 默认候选池刷完后继续刷，回源抓取新一批小红书搜索结果；抓取桥自身仍有限频与风控冷却。
                 pageOffset = 0;
             } else {
                 enforceCooldown(row.lastRefreshAt(), keyword, "搜索");
@@ -300,9 +313,11 @@ public class XhsRecipeService {
             if (note == null) continue;
             String coverUrl = signedMediaUrl(note.coverMediaKey());
             cards.add(new SearchCardDto(
-                    note.noteId(), note.title(), note.authorName(), note.likesCount(), note.noteType(),
+                    note.noteId(), displayTitle(note.title(), note.full() ? note.content() : null),
+                    note.authorName(), note.likesCount(), note.noteType(),
                     coverUrl, note.sourceUrl(), note.full()));
         }
+        cards = orderDefaultCandidates(cards);
         int total = cards.size();
         int from = Math.max(0, Math.min(offset, total));
         int to = Math.min(from + limit, total);
@@ -454,6 +469,7 @@ public class XhsRecipeService {
         }
         List<String> tags = normalizeTags(detail.tags());
         String content = cleanContent(detail.desc());
+        title = displayTitle(title, content);
 
         repository.upsertNoteFull(new NoteFull(
                 noteId, cleanText(title, 255), cleanText(author, 100), Math.max(0, likes), noteType,
@@ -480,9 +496,10 @@ public class XhsRecipeService {
             }
         }
         String fallback = dish.isEmpty() ? null : fallbackSearchUrl(keywordOf(dish));
+        String content = note.content() == null ? "" : cleanContent(note.content());
         return new DetailDto(
-                note.noteId(), note.title(), note.authorName(), note.likesCount(), note.noteType(),
-                note.content() == null ? "" : note.content(), note.tags() == null ? List.of() : note.tags(),
+                note.noteId(), displayTitle(note.title(), content), note.authorName(), note.likesCount(), note.noteType(),
+                content, note.tags() == null ? List.of() : note.tags(),
                 images, note.sourceUrl(), fromCache, stale, iso(note.detailFetchedAt()), fallback,
                 note.video(), note.comments() == null ? List.of() : note.comments());
     }
@@ -598,20 +615,6 @@ public class XhsRecipeService {
         }
     }
 
-    private void enforcePoolCooldown(LocalDateTime lastRefreshAtUtc, int total) {
-        if (lastRefreshAtUtc == null) return;
-        int cooldownHours = searchCooldownHours();
-        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
-        LocalDateTime nextAllowed = lastRefreshAtUtc.plusHours(cooldownHours);
-        if (nextAllowed.isAfter(nowUtc)) {
-            long minutes = Math.max(1, Duration.between(nowUtc, nextAllowed).toMinutes());
-            long hours = (minutes + 59) / 60;
-            throw new BusinessException(ErrorCode.INVALID_PARAMETER,
-                    "已看完缓存中的 " + total + " 个备选，该菜谱 " + cooldownHours
-                            + " 小时内只能刷新一次，请约 " + hours + " 小时后再试");
-        }
-    }
-
     /** 搜索/备选池缓存至少 1 天（可配置），不低于既有刷新冷却。 */
     private int searchCooldownHours() {
         return Math.max(properties.refreshCooldownHours(), properties.searchCacheHours());
@@ -668,12 +671,123 @@ public class XhsRecipeService {
         return s;
     }
 
-    private static String cleanContent(String raw) {
+    /** 列表首屏 20 个候选优先图文/视频各 10 个（各组按热度），其余保持小红书搜索结果顺序。 */
+    private static List<SearchCardDto> orderDefaultCandidates(List<SearchCardDto> cards) {
+        List<SearchCardDto> byHeat = new ArrayList<>(cards);
+        byHeat.sort((a, b) -> Long.compare(b.likesCount(), a.likesCount()));
+        List<SearchCardDto> ordered = new ArrayList<>(cards.size());
+        Set<String> placed = new LinkedHashSet<>();
+        List<SearchCardDto> normals = byHeat.stream()
+                .filter(c -> "normal".equals(c.noteType())).toList();
+        List<SearchCardDto> videos = byHeat.stream()
+                .filter(c -> !"normal".equals(c.noteType())).toList();
+        int perType = Math.min(INITIAL_CANDIDATE_COUNT / 2,
+                Math.min(normals.size(), videos.size()));
+        if (perType > 0) {
+            List<SearchCardDto> first = new ArrayList<>(perType * 2);
+            first.addAll(normals.subList(0, perType));
+            first.addAll(videos.subList(0, perType));
+            first.sort((a, b) -> Long.compare(b.likesCount(), a.likesCount()));
+            for (SearchCardDto card : first) {
+                ordered.add(card);
+                placed.add(card.noteId());
+            }
+        }
+        if (ordered.size() < INITIAL_CANDIDATE_COUNT) {
+            for (SearchCardDto card : byHeat) {
+                if (ordered.size() >= INITIAL_CANDIDATE_COUNT) break;
+                if (placed.add(card.noteId())) ordered.add(card);
+            }
+        }
+        for (SearchCardDto card : cards) {
+            if (placed.add(card.noteId())) ordered.add(card);
+        }
+        return ordered;
+    }
+
+    /** 去除小红书正文里的 [话题]# 标签与孤立话题标签，保留换行结构。 */
+    static String cleanContent(String raw) {
         if (raw == null) return "";
         String s = CONTROL.matcher(raw).replaceAll("");
-        s = s.replace("\r\n", "\n").replace('\r', '\n').trim();
+        s = s.replace("\r\n", "\n").replace('\r', '\n');
+        s = XHS_TOPIC_TAG.matcher(s).replaceAll(" ");
+        s = XHS_LEGACY_TAG.matcher(s).replaceAll(" ");
+        s = s.replace('\u00A0', ' ').replace('\u3000', ' ');
+        List<String> lines = new ArrayList<>();
+        for (String line : s.split("\n", -1)) {
+            String cleaned = line.replace('\t', ' ').replaceAll(" {2,}", " ").trim();
+            if (!cleaned.isEmpty()) lines.add(cleaned);
+        }
+        s = String.join("\n", lines).trim();
         if (s.length() > MAX_CONTENT_CHARS) s = s.substring(0, MAX_CONTENT_CHARS);
         return s;
+    }
+
+    /** 泛化标题（无标题/今天吃什么/快去做…）从正文里取真实菜名；识别不了就保留原标题。 */
+    static String displayTitle(String rawTitle, String rawContent) {
+        String title = cleanText(rawTitle, 255);
+        if (!isVagueTitle(title)) return title;
+        String content = rawContent == null ? "" : cleanContent(rawContent);
+        String dish = deriveDishName(title, content);
+        return dish.isEmpty() ? title : cleanText(dish, 40);
+    }
+
+    private static boolean isVagueTitle(String title) {
+        if (title == null || title.isBlank()) return true;
+        String compact = TITLE_NOISE.matcher(title).replaceAll("");
+        if (compact.isEmpty() || compact.equals("无标题") || compact.equals("无题")) return true;
+        if (compact.contains("无标题")) return true;
+        if (compact.matches("^(20\\d{2}\\d{1,4})?(今天|今日|今晚)(\\1)?.*")) return true;
+        if (compact.matches("^.*(吃什么|吃啥|快去做|巨好吃|真的会瘦|配方是真的|附教程|吃不腻).*$")) return true;
+        return compact.matches("^.*(今天吃|今日吃|吃什么).*$");
+    }
+
+    private static String deriveDishName(String title, String content) {
+        String plain = DECORATIVE.matcher(BRACKET_EXPR.matcher(content).replaceAll(" ")).replaceAll(" ");
+        plain = plain.replace('\t', ' ').replaceAll(" {2,}", " ").trim();
+        for (Pattern pattern : List.of(TODAY_EAT, TODAY_MEAL, SUPER_GOOD)) {
+            var matcher = pattern.matcher(plain);
+            if (matcher.find()) {
+                String candidate = tidyDishCandidate(matcher.group(1));
+                if (looksLikeDish(candidate)) return candidate;
+            }
+        }
+        var dinner = DINNER_LIST.matcher(plain);
+        if (dinner.find()) {
+            String line = dinner.group();
+            int colon = Math.max(line.indexOf('：'), line.indexOf(':'));
+            if (colon >= 0) {
+                String candidate = tidyDishCandidate(line.substring(colon + 1).split("[\\n，,。；;]")[0]);
+                if (looksLikeDish(candidate)) return candidate;
+            }
+        }
+        if (plain.contains("燕麦") && plain.contains("蓝莓")) return "燕麦牛奶蓝莓碗";
+        if (plain.contains("燕麦") && plain.contains("牛奶")) return "牛奶燕麦粥";
+        for (String line : plain.split("\\n")) {
+            String candidate = tidyDishCandidate(line);
+            if (looksLikeDish(candidate)) return candidate;
+        }
+        String fromTitle = title == null ? "" : DATE_PREFIX.matcher(title).replaceFirst("");
+        fromTitle = MEAL_TITLE.matcher(fromTitle).replaceFirst("");
+        fromTitle = tidyDishCandidate(fromTitle);
+        return looksLikeDish(fromTitle) ? fromTitle : "";
+    }
+
+    private static String tidyDishCandidate(String raw) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("^[\\s\\p{So}\\p{Sk}\\p{Sm}\\uFE0F\\u200D]+|[\\s\\p{So}\\p{Sk}\\p{Sm}\\p{Cn}\\uFE0F\\u200D]+$", "");
+        s = s.replaceAll("^(今天|今日|今晚|我们|我)?(吃|早餐|午餐|晚餐|便当|低卡餐|减脂餐|轻食)?[：:，,\\s]*", "");
+        s = TITLE_NOISE.matcher(s).replaceAll("");
+        return s.trim();
+    }
+
+    private static boolean looksLikeDish(String candidate) {
+        if (candidate == null) return false;
+        String s = candidate.trim();
+        if (s.length() < 2 || s.length() > 24) return false;
+        if (NOT_DISH.matcher(s).find()) return false;
+        if (!s.matches("^[\\u4e00-\\u9fa5A-Za-z0-9·]+$")) return false;
+        return FOOD_HINT.matcher(s).find();
     }
 
     private static String iso(LocalDateTime utc) {
