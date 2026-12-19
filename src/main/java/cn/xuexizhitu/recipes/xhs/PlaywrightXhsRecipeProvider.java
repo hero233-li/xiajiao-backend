@@ -108,6 +108,50 @@ public class PlaywrightXhsRecipeProvider implements XhsRecipeProvider {
                 parseComments(data.path("comments")));
     }
 
+    @Override
+    public List<XhsBoardItem> searchBoard(String keyword, int limit) {
+        ObjectNode body = json.createObjectNode();
+        body.put("keyword", keyword);
+        body.put("limit", limit);
+        JsonNode data = call("POST", "/search", body, SEARCH_TIMEOUT);
+        List<XhsBoardItem> items = new ArrayList<>();
+        JsonNode arr = data.path("items");
+        if (arr.isArray()) {
+            for (JsonNode n : arr) {
+                String noteId = text(n, "noteId");
+                if (noteId == null || noteId.isBlank()) continue;
+                long publishedAt = Math.max(0L, n.path("publishedAt").asLong(0L));
+                if (publishedAt <= 0) publishedAt = publishedAtFromNoteId(noteId);
+                items.add(new XhsBoardItem(
+                        noteId,
+                        nullableText(n, "xsecToken"),
+                        textOrDefault(n, "type", "normal"),
+                        textOrDefault(n, "title", ""),
+                        textOrDefault(n, "author", ""),
+                        Math.max(0L, n.path("likesCount").asLong(0L)),
+                        Math.max(0L, n.path("collectedCount").asLong(0L)),
+                        Math.max(0L, n.path("commentCount").asLong(0L)),
+                        Math.max(0L, n.path("shareCount").asLong(0L)),
+                        publishedAt,
+                        nullableText(n, "coverUrl"),
+                        nullableText(n, "sourceUrl")));
+            }
+        }
+        return items;
+    }
+
+    /** 小红书 noteId 前 8 位十六进制是创建时间的 Unix 秒（与抓取桥同一推导，防止旧桥不返回 publishedAt）。 */
+    static long publishedAtFromNoteId(String noteId) {
+        if (noteId == null || noteId.length() < 8) return 0L;
+        String hex = noteId.substring(0, 8);
+        for (int i = 0; i < hex.length(); i++) {
+            if (Character.digit(hex.charAt(i), 16) < 0) return 0L;
+        }
+        long seconds = Long.parseLong(hex, 16);
+        if (seconds < 1_400_000_000L || seconds > 2_500_000_000L) return 0L;
+        return seconds * 1000L;
+    }
+
     private static XhsContent.Video parseVideo(JsonNode v) {
         if (v == null || !v.isObject()) return null;
         String url = safeHttpUrl(text(v, "url"));

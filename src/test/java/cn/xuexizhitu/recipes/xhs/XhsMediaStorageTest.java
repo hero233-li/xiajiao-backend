@@ -45,7 +45,8 @@ class XhsMediaStorageTest {
         assertThat(storage.verifySignature(NOTE_ID, "img_1.webp", future, sig)).isFalse();
         assertThat(storage.verifySignature("6a0c1b78000000000702fe3b", FILE, future, sig)).isFalse();
         assertThat(storage.verifySignature(NOTE_ID, FILE, future + 1, sig)).isFalse();
-        assertThat(storage.verifySignature(NOTE_ID, FILE, future, "0" + sig.substring(1))).isFalse();
+        String tampered = (sig.charAt(0) == '0' ? "1" : "0") + sig.substring(1);
+        assertThat(storage.verifySignature(NOTE_ID, FILE, future, tampered)).isFalse();
         assertThat(storage.verifySignature(NOTE_ID, FILE, future, "short")).isFalse();
         long past = Instant.now().getEpochSecond() - 5;
         String expiredSig = storage.sign(NOTE_ID, FILE, past);

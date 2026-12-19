@@ -17,6 +17,21 @@ public interface XhsRecipeProvider {
             String coverUrl,
             String sourceUrl) {}
 
+    /** 公共榜单用搜索结果：额外带上发布时间与互动量（用于按维度排序）。 */
+    record XhsBoardItem(
+            String noteId,
+            String xsecToken,
+            String type,
+            String title,
+            String author,
+            long likesCount,
+            long collectedCount,
+            long commentCount,
+            long shareCount,
+            long publishedAt,
+            String coverUrl,
+            String sourceUrl) {}
+
     record XhsNoteDetail(
             String noteId,
             String title,
@@ -47,6 +62,9 @@ public interface XhsRecipeProvider {
     record XhsCommentsResult(List<XhsContent.Comment> items, int total, boolean hasMore) {}
 
     List<XhsSearchItem> search(String keyword, int limit);
+
+    /** 榜单候选搜索：与 search 走同一个桥接口，但返回发布时间与互动量等字段。 */
+    List<XhsBoardItem> searchBoard(String keyword, int limit);
 
     XhsNoteDetail fetchDetail(String noteId, String xsecToken);
 

@@ -610,7 +610,7 @@ public class XhsRecipeService {
         }
     }
 
-    private String signedMediaUrl(String mediaKey) {
+    String signedMediaUrl(String mediaKey) {
         if (mediaKey == null || mediaKey.isBlank()) return null;
         int slash = mediaKey.indexOf('/');
         if (slash <= 0) return null;
@@ -620,7 +620,7 @@ public class XhsRecipeService {
         return media.signUrl(noteId, fileName);
     }
 
-    private static String sourceUrlFor(String noteId, String sourceUrl, String token) {
+    static String sourceUrlFor(String noteId, String sourceUrl, String token) {
         if (!isBlank(sourceUrl)) return sourceUrl;
         String base = "https://www.xiaohongshu.com/explore/" + noteId;
         return isBlank(token) ? base : base + "?xsec_token=" + token + "&xsec_source=pc_search";
