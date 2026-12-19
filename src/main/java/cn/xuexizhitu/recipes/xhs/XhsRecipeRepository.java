@@ -107,6 +107,9 @@ public class XhsRecipeRepository {
             XhsContent.Video video,
             List<XhsContent.Comment> comments) {}
 
+    /** 评论的独立缓存元数据（是否还有更多、平台总数、最近抓取时间）。 */
+    public record CommentMeta(int total, boolean hasMore, LocalDateTime fetchedAt) {}
+
     // ---------------------------------------------------------------- search cache
 
     public Optional<SearchRow> findSearch(String queryKey) {
@@ -223,6 +226,31 @@ public class XhsRecipeRepository {
     public void saveCover(String noteId, String coverMediaKey) {
         jdbc.update("UPDATE xhs_recipe_note_cache SET cover_media_key = ?, updated_at = UTC_TIMESTAMP(6) WHERE note_id = ?",
                 coverMediaKey, noteId);
+    }
+
+    public void updateNoteComments(String noteId, List<XhsContent.Comment> comments) {
+        jdbc.update("UPDATE xhs_recipe_note_cache SET comments_json = ?, updated_at = UTC_TIMESTAMP(6) WHERE note_id = ?",
+                writeJson(comments == null ? List.of() : comments), noteId);
+    }
+
+    public Optional<CommentMeta> findCommentMeta(String noteId) {
+        List<CommentMeta> rows = jdbc.query(
+                "SELECT total, has_more, fetched_at FROM xhs_recipe_comment_meta WHERE note_id = ?",
+                (rs, i) -> new CommentMeta(
+                        rs.getInt("total"),
+                        rs.getBoolean("has_more"),
+                        rs.getObject("fetched_at", LocalDateTime.class)),
+                noteId);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    public void upsertCommentMeta(String noteId, int total, boolean hasMore) {
+        jdbc.update(
+                "INSERT INTO xhs_recipe_comment_meta (note_id, total, has_more, fetched_at, updated_at) "
+                        + "VALUES (?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)) "
+                        + "ON DUPLICATE KEY UPDATE total = VALUES(total), has_more = VALUES(has_more), "
+                        + "fetched_at = UTC_TIMESTAMP(6), updated_at = UTC_TIMESTAMP(6)",
+                noteId, Math.max(0, total), hasMore);
     }
 
     // ---------------------------------------------------------------- mapping / json

@@ -27,6 +27,8 @@ public class PlaywrightXhsRecipeProvider implements XhsRecipeProvider {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration SEARCH_TIMEOUT = Duration.ofSeconds(50);
     private static final Duration DETAIL_TIMEOUT = Duration.ofSeconds(50);
+    private static final Duration COMMENTS_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration WARM_TIMEOUT = Duration.ofSeconds(20);
     private static final Duration STATUS_TIMEOUT = Duration.ofSeconds(25);
     private static final Duration LOGIN_QR_TIMEOUT = Duration.ofSeconds(50);
     private static final int MAX_KEYWORD_CHARS = 120;
@@ -115,6 +117,31 @@ public class PlaywrightXhsRecipeProvider implements XhsRecipeProvider {
                 Math.max(0, v.path("durationSeconds").asInt(0)),
                 Math.max(0, v.path("width").asInt(0)),
                 Math.max(0, v.path("height").asInt(0)));
+    }
+
+    @Override
+    public XhsCommentsResult fetchComments(String noteId, String xsecToken, List<String> knownIds, int rounds) {
+        ObjectNode body = json.createObjectNode();
+        body.put("noteId", noteId);
+        if (xsecToken != null && !xsecToken.isBlank()) body.put("xsecToken", xsecToken);
+        body.put("rounds", Math.max(1, Math.min(4, rounds)));
+        var ids = body.putArray("knownIds");
+        if (knownIds != null) {
+            for (String id : knownIds) {
+                if (id != null && !id.isBlank() && ids.size() < 80) ids.add(id);
+            }
+        }
+        JsonNode data = call("POST", "/comments", body, COMMENTS_TIMEOUT);
+        return new XhsCommentsResult(
+                parseComments(data.path("items")),
+                Math.max(0, data.path("total").asInt(0)),
+                data.path("hasMore").asBoolean(false));
+    }
+
+    @Override
+    public void warm() {
+        ObjectNode body = json.createObjectNode();
+        call("POST", "/warm", body, WARM_TIMEOUT);
     }
 
     private static List<XhsContent.Comment> parseComments(JsonNode arr) {

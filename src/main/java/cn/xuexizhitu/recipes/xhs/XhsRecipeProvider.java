@@ -43,9 +43,18 @@ public interface XhsRecipeProvider {
             String qrPngBase64,
             int expiresHintSec) {}
 
+    /** 独立评论接口的返回：items 为本次新抓到的评论（已按 id 去重），total 为平台评论总数（未知时为 0）。 */
+    record XhsCommentsResult(List<XhsContent.Comment> items, int total, boolean hasMore) {}
+
     List<XhsSearchItem> search(String keyword, int limit);
 
     XhsNoteDetail fetchDetail(String noteId, String xsecToken);
+
+    /** 只抓评论：knownIds 是后端已缓存的评论 id，桥会尽量滚到新评论；rounds 为最多滚动轮数（1~4）。 */
+    XhsCommentsResult fetchComments(String noteId, String xsecToken, List<String> knownIds, int rounds);
+
+    /** 轻量预热 Chrome（不占用抓取额度），失败不影响主流程。 */
+    void warm();
 
     BridgeStatus status();
 

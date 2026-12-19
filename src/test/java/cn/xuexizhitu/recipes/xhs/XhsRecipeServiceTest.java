@@ -3,7 +3,9 @@ package cn.xuexizhitu.recipes.xhs;
 import cn.xuexizhitu.common.BusinessException;
 import cn.xuexizhitu.common.ErrorCode;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeProvider.XhsNoteDetail;
+import cn.xuexizhitu.recipes.xhs.XhsRecipeProvider.XhsCommentsResult;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeProvider.XhsSearchItem;
+import cn.xuexizhitu.recipes.xhs.XhsRecipeRepository.CommentMeta;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeRepository.MediaRef;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeRepository.NoteFull;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeRepository.NoteRow;
@@ -493,5 +495,95 @@ class XhsRecipeServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).error()).isEqualTo(ErrorCode.XHS_RECIPE_NOT_FOUND));
         verify(repo, never()).upsertNoteFull(any());
+    }
+
+    // ------------------------------------------------------------ comments (split from detail)
+
+    private static XhsContent.Comment comment(String id) {
+        return new XhsContent.Comment(id, "网友" + id, null, "评论" + id, 3, 1795444290000L, "上海", 0, List.of());
+    }
+
+    private static NoteRow fullRow(List<XhsContent.Comment> comments) {
+        return new NoteRow(ID1, "番茄炒蛋", "作者", 41002, "normal", ID1 + "/cover.webp",
+                "https://www.xiaohongshu.com/explore/" + ID1, "tok", "FULL", "正文",
+                List.of("家常菜"), List.of(), null, comments, utcNow());
+    }
+
+    @Test
+    void commentsFirstLoadUsesBridgeAndCachesSeparately() {
+        when(repo.findNote(ID1)).thenReturn(Optional.of(fullRow(List.of())));
+        when(repo.findCommentMeta(ID1)).thenReturn(Optional.empty());
+        when(provider.fetchComments(ID1, "tok", List.of(), 2))
+                .thenReturn(new XhsCommentsResult(List.of(comment("c1"), comment("c2")), 12, true));
+
+        XhsRecipeService.CommentsDto dto = service.getNoteComments(ID1, "番茄炒蛋", false);
+
+        assertThat(dto.items()).extracting(XhsContent.Comment::id).containsExactly("c1", "c2");
+        assertThat(dto.total()).isEqualTo(12);
+        assertThat(dto.hasMore()).isTrue();
+        assertThat(dto.fromCache()).isFalse();
+        verify(repo).updateNoteComments(eq(ID1), argThat(list -> list.size() == 2));
+        verify(repo).upsertCommentMeta(ID1, 12, true);
+        verify(provider, never()).fetchDetail(anyString(), anyString());
+    }
+
+    @Test
+    void commentsFirstLoadReadsCacheWithoutBridge() {
+        when(repo.findNote(ID1)).thenReturn(Optional.of(fullRow(List.of(comment("c1")))));
+        when(repo.findCommentMeta(ID1)).thenReturn(Optional.of(new CommentMeta(12, true, utcNow())));
+
+        XhsRecipeService.CommentsDto dto = service.getNoteComments(ID1, null, false);
+
+        assertThat(dto.items()).hasSize(1);
+        assertThat(dto.total()).isEqualTo(12);
+        assertThat(dto.hasMore()).isTrue();
+        assertThat(dto.fromCache()).isTrue();
+        verify(provider, never()).fetchComments(anyString(), anyString(), anyList(), anyInt());
+    }
+
+    @Test
+    void commentsMoreSendsKnownIdsAndMergesNewItems() {
+        when(repo.findNote(ID1)).thenReturn(Optional.of(fullRow(List.of(comment("c1")))));
+        when(repo.findCommentMeta(ID1)).thenReturn(Optional.of(new CommentMeta(12, true, utcNow())));
+        when(provider.fetchComments(eq(ID1), eq("tok"), argThat(ids -> ids.contains("c1")), eq(2)))
+                .thenReturn(new XhsCommentsResult(List.of(comment("c2"), comment("c3")), 12, true));
+
+        XhsRecipeService.CommentsDto dto = service.getNoteComments(ID1, null, true);
+
+        assertThat(dto.items()).extracting(XhsContent.Comment::id).containsExactly("c1", "c2", "c3");
+        assertThat(dto.total()).isEqualTo(12);
+        assertThat(dto.hasMore()).isTrue();
+        assertThat(dto.fromCache()).isFalse();
+        verify(repo).updateNoteComments(eq(ID1), argThat(list -> list.size() == 3));
+        verify(repo).upsertCommentMeta(ID1, 12, true);
+    }
+
+    @Test
+    void commentsMoreStopsWhenAllLoaded() {
+        when(repo.findNote(ID1)).thenReturn(Optional.of(fullRow(List.of(comment("c1")))));
+        when(repo.findCommentMeta(ID1)).thenReturn(Optional.of(new CommentMeta(1, false, utcNow())));
+
+        XhsRecipeService.CommentsDto dto = service.getNoteComments(ID1, null, true);
+
+        assertThat(dto.items()).hasSize(1);
+        assertThat(dto.hasMore()).isFalse();
+        assertThat(dto.fromCache()).isTrue();
+        verify(provider, never()).fetchComments(anyString(), anyString(), anyList(), anyInt());
+    }
+
+    @Test
+    void commentsForMissingNoteRejected() {
+        when(repo.findNote(ID1)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.getNoteComments(ID1, null, false))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).error()).isEqualTo(ErrorCode.XHS_RECIPE_NOT_FOUND));
+    }
+
+    @Test
+    void warmFailureIsSilent() {
+        org.mockito.Mockito.doThrow(new XhsBridgeException("XHS_BRIDGE_UNAVAILABLE", 503, "down"))
+                .when(provider).warm();
+        service.warmBridge();
+        verify(provider).warm();
     }
 }

@@ -4,8 +4,10 @@ import cn.xuexizhitu.common.BusinessException;
 import cn.xuexizhitu.common.ErrorCode;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeProvider.BridgeLoginQr;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeProvider.BridgeStatus;
+import cn.xuexizhitu.recipes.xhs.XhsRecipeProvider.XhsCommentsResult;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeProvider.XhsNoteDetail;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeProvider.XhsSearchItem;
+import cn.xuexizhitu.recipes.xhs.XhsRecipeRepository.CommentMeta;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeRepository.MediaRef;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeRepository.NoteFull;
 import cn.xuexizhitu.recipes.xhs.XhsRecipeRepository.NoteRow;
@@ -86,6 +88,9 @@ public class XhsRecipeService {
             boolean fromCache, boolean stale, String detailFetchedAt, String fallbackSearchUrl,
             XhsContent.Video video, List<XhsContent.Comment> comments) {}
 
+    /** 独立评论接口的返回：items 为当前缓存的全部评论（最多 60 条），total 为平台总数（未知时等于已加载数）。 */
+    public record CommentsDto(List<XhsContent.Comment> items, int total, boolean hasMore, boolean fromCache) {}
+
     // ------------------------------------------------------------------ public API
 
     public SearchResultDto searchCards(String dishName, boolean forceRefresh) {
@@ -111,6 +116,24 @@ public class XhsRecipeService {
         }
         String dish = dishName == null ? "" : normalizeDishName(dishName);
         return singleFlight("detail:" + noteId, () -> doDetail(noteId, dish, forceRefresh));
+    }
+
+    /** 评论与详情解耦：more=false 优先读缓存（没有才回源首批）；more=true 才向抓取桥要后续评论。 */
+    public CommentsDto getNoteComments(String noteId, String dishName, boolean more) {
+        if (!XhsMediaStorage.validNoteId(noteId)) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "笔记编号不合法");
+        }
+        String dish = dishName == null ? "" : normalizeDishName(dishName);
+        return singleFlight("comments:" + noteId, () -> doComments(noteId, dish, more));
+    }
+
+    /** 打开小红书面板时预热 Chrome；失败静默忽略，不影响正式搜索。 */
+    public void warmBridge() {
+        try {
+            provider.warm();
+        } catch (RuntimeException e) {
+            log.debug("XHS warm skipped: {}", e.getMessage());
+        }
     }
 
     public BridgeStatus bridgeStatus() {
@@ -462,6 +485,102 @@ public class XhsRecipeService {
                 note.content() == null ? "" : note.content(), note.tags() == null ? List.of() : note.tags(),
                 images, note.sourceUrl(), fromCache, stale, iso(note.detailFetchedAt()), fallback,
                 note.video(), note.comments() == null ? List.of() : note.comments());
+    }
+
+    // ------------------------------------------------------------------ comments
+
+    private CommentsDto doComments(String noteId, String dish, boolean more) {
+        Optional<NoteRow> existing = repository.findNote(noteId);
+        if (existing.isEmpty()) {
+            throw new BusinessException(ErrorCode.XHS_RECIPE_NOT_FOUND, "笔记详情还没加载，请稍后再试");
+        }
+        NoteRow note = existing.get();
+        List<XhsContent.Comment> cached = note.comments() == null ? List.of() : note.comments();
+        Optional<CommentMeta> metaOpt = repository.findCommentMeta(noteId);
+        CommentMeta meta = metaOpt.orElse(null);
+        if (!more && !cached.isEmpty()) {
+            int total = meta != null && meta.total() > 0 ? Math.max(meta.total(), cached.size()) : cached.size();
+            boolean hasMore = meta != null
+                    ? (meta.hasMore() && cached.size() < MAX_COMMENTS)
+                    : cached.size() < MAX_COMMENTS;
+            return new CommentsDto(cached, total, hasMore, true);
+        }
+        if (more && ((meta != null && !meta.hasMore()) || cached.size() >= MAX_COMMENTS)) {
+            int total = meta != null && meta.total() > 0 ? Math.max(meta.total(), cached.size()) : cached.size();
+            return new CommentsDto(cached, total, false, true);
+        }
+
+        String token = note.xsecToken();
+        if (isBlank(token) && !dish.isEmpty()) {
+            try {
+                searchCards(dish, false);
+                NoteRow refreshed = repository.findNote(noteId).orElse(null);
+                if (refreshed != null) {
+                    note = refreshed;
+                    token = refreshed.xsecToken();
+                    if (refreshed.comments() != null && !refreshed.comments().isEmpty()) cached = refreshed.comments();
+                }
+            } catch (RuntimeException ignored) {
+                // 搜索刷新失败不覆盖后面的错误语义
+            }
+        }
+        if (isBlank(token)) {
+            throw new BusinessException(ErrorCode.XHS_RECIPE_TOKEN_EXPIRED,
+                    XhsRecipeErrors.friendlyMessage("XHS_TOKEN_EXPIRED"));
+        }
+
+        List<String> knownIds = new ArrayList<>();
+        for (XhsContent.Comment c : cached) {
+            if (c != null && c.id() != null && !c.id().isBlank()) knownIds.add(c.id());
+        }
+        XhsCommentsResult result;
+        String usedToken = token;
+        try {
+            result = provider.fetchComments(noteId, token, knownIds, 2);
+        } catch (XhsBridgeException first) {
+            if (XhsRecipeErrors.is(first, "XHS_TOKEN_EXPIRED") && !dish.isEmpty()) {
+                String newToken = refreshTokenBySearch(dish, noteId, token);
+                if (isBlank(newToken)) throw XhsRecipeErrors.toBusiness(first);
+                usedToken = newToken;
+                try {
+                    result = provider.fetchComments(noteId, newToken, knownIds, 2);
+                } catch (XhsBridgeException second) {
+                    log.warn("XHS comments failed: noteId={} code={} httpStatus={}", noteId, second.code(), second.httpStatus());
+                    throw XhsRecipeErrors.toBusiness(second);
+                }
+            } else {
+                log.warn("XHS comments failed: noteId={} code={} httpStatus={}", noteId, first.code(), first.httpStatus());
+                throw XhsRecipeErrors.toBusiness(first);
+            }
+        }
+        if (result == null) {
+            result = new XhsCommentsResult(List.of(), 0, false);
+        }
+        LinkedHashMap<String, XhsContent.Comment> merged = new LinkedHashMap<>();
+        for (XhsContent.Comment c : cached) {
+            if (c != null && c.id() != null && !c.id().isBlank()) merged.putIfAbsent(c.id(), c);
+        }
+        int before = merged.size();
+        if (result.items() != null) {
+            for (XhsContent.Comment c : result.items()) {
+                if (c == null || isBlank(c.id()) || isBlank(c.content())) continue;
+                if (merged.size() >= MAX_COMMENTS) break;
+                merged.putIfAbsent(c.id(), c);
+            }
+        }
+        List<XhsContent.Comment> list = List.copyOf(merged.values());
+        int baseTotal = meta != null ? meta.total() : 0;
+        int total = result.total() > 0 ? Math.max(result.total(), list.size())
+                : Math.max(baseTotal, list.size());
+        int added = list.size() - before;
+        boolean hasMore = result.hasMore() && list.size() < MAX_COMMENTS && (!more || added > 0);
+        repository.updateNoteComments(noteId, list);
+        repository.upsertCommentMeta(noteId, total, hasMore);
+        if (!more) {
+            log.debug("XHS comments fetched: noteId={} added={} total={} token={}", noteId, added, total,
+                    usedToken.equals(token) ? "same" : "refreshed");
+        }
+        return new CommentsDto(list, total, hasMore, false);
     }
 
     // ------------------------------------------------------------------ helpers

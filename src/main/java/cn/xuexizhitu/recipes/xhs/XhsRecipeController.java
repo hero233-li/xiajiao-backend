@@ -48,6 +48,22 @@ public class XhsRecipeController {
         return ApiResponse.ok(recipes.getNoteDetail(noteId, dishName, forceRefresh));
     }
 
+    @GetMapping("/notes/{noteId}/comments")
+    @Operation(summary = "读取某条笔记的评论区（独立缓存；more=true 时按需向抓取桥加载后续评论）")
+    public ApiResponse<XhsRecipeService.CommentsDto> comments(
+            @PathVariable("noteId") String noteId,
+            @RequestParam(value = "dishName", required = false) String dishName,
+            @RequestParam(value = "more", defaultValue = "false") boolean more) {
+        return ApiResponse.ok(recipes.getNoteComments(noteId, dishName, more));
+    }
+
+    @PostMapping("/warm")
+    @Operation(summary = "轻量预热小红书抓取桥的 Chrome（不占用抓取额度，失败静默）")
+    public ApiResponse<java.util.Map<String, Object>> warm() {
+        recipes.warmBridge();
+        return ApiResponse.ok(java.util.Map.of("warmed", true));
+    }
+
     @GetMapping("/media/{noteId}/{fileName}")
     @Operation(summary = "读取已转存的小红书图片（HMAC 签名 + 有效期，免登录）")
     public ResponseEntity<Resource> media(
